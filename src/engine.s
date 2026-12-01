@@ -1,13 +1,13 @@
 # src/engine.s — Pure x86_64 assembly linter & formatter engine for asff
 # Rules: W001, W002, W003, W004, N001, I001
 
-.include "asmr-std/syscall.inc"
-.include "asmr-std/mem.inc"
-.include "asmr-std/io.inc"
-.include "asmr-std/proc.inc"
+.include "std/syscall.inc"
+.include "std/mem.inc"
+.include "std/io.inc"
+.include "std/proc.inc"
 .include "clasm/args.inc"
 .include "clasm/ansi.inc"
-.include "asm-toml/toml.inc"
+.include "toml/toml.inc"
 
 .section .rodata
 fn_toml:         .asciz "asmr.toml"
@@ -85,7 +85,7 @@ asff_load_config:
     leaq  fn_toml(%rip), %rdi
     leaq  eng_toml_buf(%rip), %rsi
     movq  $65536, %rdx
-    call  asmr_std_read_file
+    call  std_read_file
     cmpq  $0, %rax
     jl    1f
 
@@ -94,19 +94,19 @@ asff_load_config:
     leaq  key_pfx(%rip), %rdx
     leaq  eng_prefix(%rip), %rcx
     movq  $64, %r8
-    call  asm_toml_get
+    call  toml_get
 
     leaq  eng_toml_buf(%rip), %rdi
     leaq  sec_pkg(%rip), %rsi
     leaq  key_kind(%rip), %rdx
     leaq  eng_sym_buf(%rip), %rcx
     movq  $32, %r8
-    call  asm_toml_get
+    call  toml_get
     testl %eax, %eax
     jz    1f
     leaq  eng_sym_buf(%rip), %rdi
     leaq  val_bin(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     movq  %rax, eng_is_bin(%rip)
 1:
     ret
@@ -116,17 +116,17 @@ asff_is_asm_file:
     pushq %rbx
     movq  %rdi, %rbx
     leaq  asff_ext_s(%rip), %rsi
-    call  asm_mem_ends_with
+    call  mem_ends_with
     testl %eax, %eax
     jnz   .Liaf_one
     movq  %rbx, %rdi
     leaq  asff_ext_inc(%rip), %rsi
-    call  asm_mem_ends_with
+    call  mem_ends_with
     testl %eax, %eax
     jnz   .Liaf_two
     movq  %rbx, %rdi
     leaq  asff_ext_asm(%rip), %rsi
-    call  asm_mem_ends_with
+    call  mem_ends_with
     testl %eax, %eax
     jnz   .Liaf_one
     xorl  %eax, %eax
@@ -150,14 +150,14 @@ asff_ext_asm: .asciz ".asm"
 .globl asff_print_loc
 asff_print_loc:
     pushq %rsi
-    call  asmr_std_print
+    call  std_print
     leaq  str_colon(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
     popq  %rdi
     leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_u64_to_dec
+    call  std_u64_to_dec
     leaq  eng_num_buf(%rip), %rdi
-    jmp   asmr_std_print
+    jmp   std_print
 
 # Lint one file: rdi = path, rsi = file_type (1=.s/.asm, 2=.inc)
 asff_check_file:
@@ -174,7 +174,7 @@ asff_check_file:
 
     leaq  eng_file_buf(%rip), %rsi
     movq  $262144, %rdx
-    call  asmr_std_read_file
+    call  std_read_file
     cmpq  $0, %rax
     jl    .Lchk_done
     incq  eng_files(%rip)
@@ -191,7 +191,7 @@ asff_check_file:
     movq  $1, %rsi
     call  asff_print_loc
     leaq  msg_w004(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
 1:
     # Line-by-line scan
     leaq  eng_file_buf(%rip), %r14   # line start
@@ -225,7 +225,7 @@ asff_check_file:
     movq  %rbp, %rsi
     call  asff_print_loc
     leaq  msg_w003(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
     popq  %rcx
 4:
     # W001: trailing space or tab before newline
@@ -243,7 +243,7 @@ asff_check_file:
     movq  %rbp, %rsi
     call  asff_print_loc
     leaq  msg_w001(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
     popq  %rcx
 5:
     # W002: leading tab
@@ -262,7 +262,7 @@ asff_check_file:
     movq  %rbp, %rsi
     call  asff_print_loc
     leaq  msg_w002(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
     popq  %rcx
     jmp   6f
 52:
@@ -287,7 +287,7 @@ asff_check_file:
     pushq %rdi
     pushq %rcx
     leaq  str_ifndef(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     popq  %rcx
     popq  %rdi
     testl %eax, %eax
@@ -302,7 +302,7 @@ asff_check_file:
     pushq %rdi
     pushq %rcx
     leaq  str_globl(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     popq  %rcx
     popq  %rdi
     testl %eax, %eax
@@ -357,13 +357,13 @@ asff_check_file:
     je    73f
     leaq  eng_sym_buf(%rip), %rdi
     leaq  str_start(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lnext_line
 73:
     leaq  eng_sym_buf(%rip), %rdi
     leaq  eng_prefix(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   .Lnext_line
 
@@ -373,15 +373,15 @@ asff_check_file:
     movq  %rbp, %rsi
     call  asff_print_loc
     leaq  msg_n001_a(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
     leaq  eng_sym_buf(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
     leaq  msg_n001_b(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
     leaq  eng_prefix(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
     leaq  msg_n001_c(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
 
 .Lnext_line:
     movq  %rbx, %r14
@@ -399,9 +399,9 @@ asff_check_file:
     jne   .Lchk_safety
     incq  eng_errors(%rip)
     movq  %r12, %rdi
-    call  asmr_std_print
+    call  std_print
     leaq  msg_i001(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
 
 .Lchk_safety:
     # Layer 2: Rust-grade static safety verifier (S001-S012)
@@ -418,7 +418,7 @@ asff_check_file:
     jne   .Lchk_done
     # Only run `as` on `.s` files (not `.asm` which may be NASM syntax)
     movq  %r12, %rdi
-    call  asmr_std_strlen
+    call  std_strlen
     cmpq  $2, %rax
     jl    .Lchk_done
     cmpb  $'.', -2(%r12,%rax,1)
@@ -445,14 +445,14 @@ asff_check_file:
     leaq  path_as(%rip), %rdi
     leaq  eng_as_argv(%rip), %rsi
     movq  asff_g_envp(%rip), %rdx
-    call  asmr_std_spawn_wait
+    call  std_spawn_wait
     testq %rax, %rax
     jz    .Lchk_done
     incq  eng_errors(%rip)
     movq  %r12, %rdi
-    call  asmr_std_print
+    call  std_print
     leaq  msg_a001(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
 
 .Lchk_done:
     addq  $24, %rsp
@@ -475,7 +475,7 @@ asff_format_file:
 
     leaq  eng_file_buf(%rip), %rsi
     movq  $262144, %rdx
-    call  asmr_std_read_file
+    call  std_read_file
     cmpq  $0, %rax
     jl    .Lfmt_done
     incq  eng_files(%rip)
@@ -579,15 +579,15 @@ asff_format_file:
     movq  %r12, %rdi
     leaq  eng_out_buf(%rip), %rsi
     movq  %rbx, %rdx
-    call  asmr_std_write_file
+    call  std_write_file
     jmp   .Lfmt_done
 6:
     leaq  msg_fmt_need(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
     movq  %r12, %rdi
-    call  asmr_std_print
+    call  std_print
     leaq  str_nl(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
 
 .Lfmt_done:
     popq  %r15
@@ -609,9 +609,9 @@ asff_walk_path:
     movq  %rsi, %r13
 
     # Try opening as directory first
-    movq  $ASMR_STD_SYS_OPEN, %rax
+    movq  $STD_SYS_OPEN, %rax
     movq  %r12, %rdi
-    movq  $(ASMR_STD_O_RDONLY | ASMR_STD_O_DIRECTORY), %rsi
+    movq  $(STD_O_RDONLY | STD_O_DIRECTORY), %rsi
     xorq  %rdx, %rdx
     syscall
     cmpq  $0, %rax
@@ -623,13 +623,13 @@ asff_walk_path:
 
     # Allocate local 4KB dents buffer on stack? Use mmap for recursion safety
     movq  $8192, %rdi
-    call  asmr_std_alloc
+    call  std_alloc
     testq %rax, %rax
     jz    .Lwalk_close
     movq  %rax, %r15
 
 .Lwdents:
-    movq  $ASMR_STD_SYS_GETDENTS64, %rax
+    movq  $STD_SYS_GETDENTS64, %rax
     movq  %r14, %rdi
     movq  %r15, %rsi
     movq  $8192, %rdx
@@ -653,13 +653,13 @@ asff_walk_path:
     movq  %rsp, %rdi
     addq  $8, %rdi
     movq  %r12, %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     movq  %rax, %rdi
     leaq  str_slash(%rip), %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     movq  %rax, %rdi
     popq  %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
 
     movq  %rsp, %rdi
     leaq  1(%r13), %rsi
@@ -667,12 +667,12 @@ asff_walk_path:
     jmp   .Lwentry
 
 .Lwalk_munmap:
-    movq  $ASMR_STD_SYS_MUNMAP, %rax
+    movq  $STD_SYS_MUNMAP, %rax
     movq  %r15, %rdi
     movq  $8192, %rsi
     syscall
 .Lwalk_close:
-    movq  $ASMR_STD_SYS_CLOSE, %rax
+    movq  $STD_SYS_CLOSE, %rax
     movq  %r14, %rdi
     syscall
     jmp   .Lwalk_done
@@ -748,17 +748,17 @@ asff_walk_targets:
 asff_print_ok_files:
     movq  %rdi, %rsi
     leaq  eng_msg_buf(%rip), %rdi
-    call  asmr_std_strcpy
+    call  std_strcpy
     pushq %rax
     movq  eng_files(%rip), %rdi
     leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_u64_to_dec
+    call  std_u64_to_dec
     popq  %rdi
     leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     movq  %rax, %rdi
     leaq  msg_files_end(%rip), %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     leaq  eng_msg_buf(%rip), %rdi
     jmp   clasm_print_ok
 
@@ -788,27 +788,27 @@ asff_run_check:
 3:
     leaq  eng_msg_buf(%rip), %rdi
     leaq  msg_found_a(%rip), %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     pushq %rax
     movq  eng_errors(%rip), %rdi
     leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_u64_to_dec
+    call  std_u64_to_dec
     popq  %rdi
     leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     movq  %rax, %rdi
     leaq  msg_found_b(%rip), %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     pushq %rax
     movq  eng_files(%rip), %rdi
     leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_u64_to_dec
+    call  std_u64_to_dec
     popq  %rdi
     leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     movq  %rax, %rdi
     leaq  msg_found_c(%rip), %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     leaq  eng_msg_buf(%rip), %rdi
     call  clasm_print_err
     movq  $1, %rax
@@ -843,17 +843,17 @@ asff_run_format:
     je    4f
     leaq  eng_msg_buf(%rip), %rdi
     leaq  msg_fmt_done(%rip), %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     pushq %rax
     movq  eng_reformatted(%rip), %rdi
     leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_u64_to_dec
+    call  std_u64_to_dec
     popq  %rdi
     leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     movq  %rax, %rdi
     leaq  msg_fmt_of(%rip), %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     leaq  eng_msg_buf(%rip), %rdi
     call  clasm_print_ok
     xorq  %rax, %rax

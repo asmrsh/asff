@@ -1,17 +1,17 @@
 # src/main.s — asff v0.1.0 (Ruff for Assembly: fast linter & formatter in pure x86_64 GAS)
-# Powered by: asmr-std, clasm, asm-toml
+# Powered by: std, clasm, toml
 
-.include "asmr-std/syscall.inc"
-.include "asmr-std/mem.inc"
-.include "asmr-std/io.inc"
+.include "std/syscall.inc"
+.include "std/mem.inc"
+.include "std/io.inc"
 .include "clasm/args.inc"
 .include "clasm/ansi.inc"
 
 .section .rodata
-str_ver:        .asciz "asff 0.2.1 (x86_64-linux, pure x86_64 assembly, zero libc)\n"
+str_ver:        .asciz "asff 0.3.0 (x86_64-linux, pure x86_64 assembly, zero libc)\n"
 str_help:
-    .ascii "asff 0.2.1 — Rust-grade static safety verifier, linter & formatter for x86_64 assembly\n"
-    .ascii "Powered by asmr-std, clasm, asm-toml (100% pure x86_64 assembly, zero libc)\n\n"
+    .ascii "asff 0.3.0 — Rust-grade static safety verifier, linter & formatter for x86_64 assembly\n"
+    .ascii "Powered by std, clasm, toml (100% pure x86_64 assembly, zero libc)\n\n"
     .ascii "USAGE:\n"
     .ascii "  asff check [--no-asm] [path] Lint & safety-verify .s/.inc/.asm files (default: src/ & include/)\n"
     .ascii "  asff format [--check] [path] Format assembly files (or verify formatting)\n"
@@ -117,31 +117,31 @@ _start:
 
     leaq  str_bad_cmd(%rip), %rdi
     call  clasm_print_err
-    asmr_std_exit $2
+    std_exit $2
 
 .Lver:
     leaq  str_ver(%rip), %rdi
-    call  asmr_std_print
-    asmr_std_exit $0
+    call  std_print
+    std_exit $0
 
 .Lhelp:
     leaq  str_help(%rip), %rdi
-    call  asmr_std_print
-    asmr_std_exit $0
+    call  std_print
+    std_exit $0
 
 .Lrule:
     leaq  str_rules(%rip), %rdi
-    call  asmr_std_print
-    asmr_std_exit $0
+    call  std_print
+    std_exit $0
 
 .Lcheck:
     call  asff_run_check
     movq  %rax, %rdi
-    movq  $ASMR_STD_SYS_EXIT, %rax
+    movq  $STD_SYS_EXIT, %rax
     syscall
 
 .Lformat:
     call  asff_run_format
     movq  %rax, %rdi
-    movq  $ASMR_STD_SYS_EXIT, %rax
+    movq  $STD_SYS_EXIT, %rax
     syscall

@@ -3,7 +3,7 @@
 > **Rust-grade static safety verifier, linter & formatter for x86_64 assembly — Ruff for Assembly, written in 100% pure x86_64 assembly (zero libc).**
 
 - **~31 KB static ELF binary** (`ld -nostdlib -static`, built with [`asmr`](https://github.com/asmrsh/asmr))
-- Powered by [`asmr-std`](https://github.com/asmrsh/asmr-std), [`clasm`](https://github.com/asmrsh/clasm), and [`asm-toml`](https://github.com/asmrsh/asm-toml) from [`asmr-index`](https://asmrsh.github.io/asmr-index/)
+- Powered by [`std`](https://github.com/asmrsh/std), [`clasm`](https://github.com/asmrsh/clasm), and [`toml`](https://github.com/asmrsh/toml) from [`asmr-index`](https://asmrsh.github.io/asmr-index/)
 - **3-layer verification**: style & namespace hygiene (`W001–W004`, `N001`, `I001`) + static safety & ABI verifier (`S001–S012`) + GNU `as --fatal-warnings` dry-run (`A001`)
 - Verified by a 38-case adversarial red-team torture suite (`./tests/adversarial.sh`)
 

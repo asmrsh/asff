@@ -13,9 +13,9 @@
 #   S011  syscall executed without setting syscall number in %rax
 #   S012  Unmatched .if/.ifdef/.ifndef/.endif or .macro/.endm directive
 
-.include "asmr-std/syscall.inc"
-.include "asmr-std/mem.inc"
-.include "asmr-std/io.inc"
+.include "std/syscall.inc"
+.include "std/mem.inc"
+.include "std/io.inc"
 
 .section .rodata
 msg_s001: .asciz ": \033[31mS001\033[0m unbalanced stack pointer at `ret` (push/pop or sub/add %rsp mismatch)\n"
@@ -214,7 +214,7 @@ asff_saf_err:
     movq  saf_lineno(%rip), %rsi
     call  asff_print_loc
     popq  %rdi
-    jmp   asmr_std_print
+    jmp   std_print
 
 # Helper: check if C-string %rdi contains substring %rsi -> eax = 1/0
 asff_contains:
@@ -227,7 +227,7 @@ asff_contains:
     je    2f
     movq  %r12, %rdi
     movq  %r13, %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   3f
     incq  %r12
@@ -375,7 +375,7 @@ asff_is_global_sym:
     leaq  saf_globals(%rip), %rsi
     addq  %rax, %rsi
     movq  %r12, %rdi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   3f
     incq  %rbx
@@ -404,7 +404,7 @@ asff_has_local_label:
     leaq  saf_labels(%rip), %rsi
     addq  %rax, %rsi
     movq  %r12, %rdi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   3f
     incq  %rbx
@@ -429,137 +429,137 @@ asff_callee_bit:
 
     # rbx family
     leaq  r_rbx(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_rbx
     movq  %r12, %rdi
     leaq  r_ebx(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_rbx
     movq  %r12, %rdi
     leaq  r_bx(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_rbx
     movq  %r12, %rdi
     leaq  r_bl(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_rbx
     movq  %r12, %rdi
     leaq  r_bh(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_rbx
 
     # rbp family
     movq  %r12, %rdi
     leaq  r_rbp(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_rbp
     movq  %r12, %rdi
     leaq  r_ebp(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_rbp
     movq  %r12, %rdi
     leaq  r_bp(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_rbp
     movq  %r12, %rdi
     leaq  r_bpl(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_rbp
 
     # r12 family
     movq  %r12, %rdi
     leaq  r_r12(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r12
     movq  %r12, %rdi
     leaq  r_r12d(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r12
     movq  %r12, %rdi
     leaq  r_r12w(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r12
     movq  %r12, %rdi
     leaq  r_r12b(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r12
 
     # r13 family
     movq  %r12, %rdi
     leaq  r_r13(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r13
     movq  %r12, %rdi
     leaq  r_r13d(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r13
     movq  %r12, %rdi
     leaq  r_r13w(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r13
     movq  %r12, %rdi
     leaq  r_r13b(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r13
 
     # r14 family
     movq  %r12, %rdi
     leaq  r_r14(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r14
     movq  %r12, %rdi
     leaq  r_r14d(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r14
     movq  %r12, %rdi
     leaq  r_r14w(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r14
     movq  %r12, %rdi
     leaq  r_r14b(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r14
 
     # r15 family
     movq  %r12, %rdi
     leaq  r_r15(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r15
     movq  %r12, %rdi
     leaq  r_r15d(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r15
     movq  %r12, %rdi
     leaq  r_r15w(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r15
     movq  %r12, %rdi
     leaq  r_r15b(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   .Lcb_r15
 
@@ -599,27 +599,27 @@ asff_is_rax_reg:
     cmpb  $'%', (%r12)
     jne   2f
     leaq  r_rax(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_eax(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_ax(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_al(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_ah(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   1f
 2:
@@ -638,27 +638,27 @@ asff_is_rdx_reg:
     cmpb  $'%', (%r12)
     jne   2f
     leaq  r_rdx(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_edx(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_dx(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_dl(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_dh(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   1f
 2:
@@ -1000,7 +1000,7 @@ asff_maybe_snapshot:
     leaq  saf_snap_pstack(%rip), %rdi
     leaq  saf_push_stack(%rip), %rsi
     movq  $128, %rdx
-    call  asmr_std_memcpy
+    call  std_memcpy
 1:
     ret
 
@@ -1017,7 +1017,7 @@ asff_restore_snapshot:
     leaq  saf_push_stack(%rip), %rdi
     leaq  saf_snap_pstack(%rip), %rsi
     movq  $128, %rdx
-    call  asmr_std_memcpy
+    call  std_memcpy
 1:
     ret
 
@@ -1066,12 +1066,12 @@ asff_safety_check_file:
     # Check .globl / .global
     leaq  saf_line_buf(%rip), %rdi
     leaq  s_globl(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   .Lp1_globl
     leaq  saf_line_buf(%rip), %rdi
     leaq  s_global(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jz    .Lp1_chk_lbl
 .Lp1_globl:
@@ -1160,7 +1160,7 @@ asff_safety_check_file:
     movq  %rsi, %rdi
     leaq  saf_line_buf(%rip), %rsi
     pushq %rdx
-    call  asmr_std_memcpy
+    call  std_memcpy
     popq  %rdx
     movq  saf_label_cnt(%rip), %rcx
     imulq $48, %rcx, %rax
@@ -1221,7 +1221,7 @@ asff_safety_check_file:
     # Copy cleaned line to saf_raw_line so we can split on unquoted ';' statements
     leaq  saf_raw_line(%rip), %rdi
     leaq  saf_line_buf(%rip), %rsi
-    call  asmr_std_strcpy
+    call  std_strcpy
     leaq  saf_raw_line(%rip), %rax
     movq  %rax, saf_rest_ptr(%rip)
 
@@ -1314,7 +1314,7 @@ asff_safety_check_file:
     leaq  saf_line_buf(%rip), %rsi
     movq  %rcx, %rdx
     pushq %rcx
-    call  asmr_std_memcpy
+    call  std_memcpy
     popq  %rcx
     leaq  saf_tok(%rip), %rdi
     movb  $0, (%rdi,%rcx,1)
@@ -1334,7 +1334,7 @@ asff_safety_check_file:
     jmp   301b
 303:
     leaq  saf_line_buf(%rip), %rdi
-    call  asmr_std_strcpy
+    call  std_strcpy
 
     # Ignore labels in non-text sections or inside macros
     cmpq  $0, saf_in_text(%rip)
@@ -1382,7 +1382,7 @@ asff_safety_check_file:
     movq  $0, saf_rax_ready(%rip)
     leaq  saf_tok(%rip), %rdi
     leaq  s_start(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     movq  %rax, saf_is_start(%rip)
     jmp   .Lp2_after_label
 
@@ -1428,7 +1428,7 @@ asff_safety_check_file:
     # .text -> in_text = 1
     leaq  saf_mnem(%rip), %rdi
     leaq  s_text(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    41f
     movq  $1, saf_in_text(%rip)
@@ -1437,17 +1437,17 @@ asff_safety_check_file:
     # .rodata / .data / .bss -> in_text = 0
     leaq  saf_mnem(%rip), %rdi
     leaq  s_rodata(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   411f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_data(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   411f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_bss(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    42f
 411:
@@ -1458,12 +1458,12 @@ asff_safety_check_file:
     # .section <name>[, "<flags>", ...] -> update in_text & check S007 (W^X)
     leaq  saf_mnem(%rip), %rdi
     leaq  s_section(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    43f
     leaq  saf_op1(%rip), %rdi
     leaq  s_dottext(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     movq  %rax, saf_in_text(%rip)
     testq %rax, %rax
     jnz   421f
@@ -1502,17 +1502,17 @@ asff_safety_check_file:
     # S012: .if / .ifdef / .ifndef / .endif / .macro / .endm
     leaq  saf_mnem(%rip), %rdi
     leaq  s_if(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   431f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_ifdef(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   431f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_ifndef(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    432f
 431:
@@ -1521,7 +1521,7 @@ asff_safety_check_file:
 432:
     leaq  saf_mnem(%rip), %rdi
     leaq  s_endif(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    433f
     cmpq  $0, saf_if_depth(%rip)
@@ -1537,7 +1537,7 @@ asff_safety_check_file:
 433:
     leaq  saf_mnem(%rip), %rdi
     leaq  s_macro(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    434f
     incq  saf_macro_depth(%rip)
@@ -1545,7 +1545,7 @@ asff_safety_check_file:
 434:
     leaq  saf_mnem(%rip), %rdi
     leaq  s_endm(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    .Lp2_next_stmt
     cmpq  $0, saf_macro_depth(%rip)
@@ -1571,84 +1571,84 @@ asff_safety_check_file:
     # S008: Dangerous / privileged / 32-bit ABI instructions
     leaq  saf_mnem(%rip), %rdi
     leaq  s_int(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    501f
     leaq  saf_op1(%rip), %rdi
     leaq  s_0x80(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_op1(%rip), %rdi
     leaq  s_128(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     jmp   51f
 501:
     leaq  saf_mnem(%rip), %rdi
     leaq  s_hlt(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cli(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_sti(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_sysenter(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_sysexit(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_iret(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_iretq(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_inb(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_inw(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_inl(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_outb(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_outw(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_outl(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    51f
 509:
@@ -1662,47 +1662,47 @@ asff_safety_check_file:
     # Only check ALU/mov/cmp/test/push instructions (never jmp/jcc/call/loop)
     leaq  saf_mnem(%rip), %rdi
     leaq  s_mov(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_add(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_sub(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cmp(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_test(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_and(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_or(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_xor(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_push(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jz    52f
 511:
@@ -1721,12 +1721,12 @@ asff_safety_check_file:
     je    521f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_call(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   522f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_callq(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    53f
     jmp   522f
@@ -1748,11 +1748,11 @@ asff_safety_check_file:
     movq  saf_lineno(%rip), %rsi
     call  asff_print_loc
     leaq  msg_s010_a(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
     leaq  saf_op1(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
     leaq  msg_s010_b(%rip), %rdi
-    call  asmr_std_print
+    call  std_print
 
 53:
     # S004: Check if tainted %rcx / %r11 is READ by this instruction
@@ -1763,12 +1763,12 @@ asff_safety_check_file:
     jz    530f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_rep(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   5301f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_loop(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jz    530f
 5301:
@@ -1778,19 +1778,19 @@ asff_safety_check_file:
     # Self-xor (xor %rcx, %rcx) is a pure write, not a read!
     leaq  saf_mnem(%rip), %rdi
     leaq  s_xor(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jz    531f
     leaq  saf_op1(%rip), %rdi
     leaq  saf_op2(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   54f
 531:
     # Check op1 (source or sole operand — unless it's pop which writes op1)
     leaq  saf_mnem(%rip), %rdi
     leaq  s_pop(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   54f
     leaq  saf_op1(%rip), %rdi
@@ -1802,12 +1802,12 @@ asff_safety_check_file:
     je    54f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_mov(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   532f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_lea(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jz    533f
 532:
@@ -1839,7 +1839,7 @@ asff_safety_check_file:
     # 1) syscall -> S011 + set sc_taint = 3, rax_ready = 0
     leaq  saf_mnem(%rip), %rdi
     leaq  s_syscall(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    61f
     cmpq  $0, saf_rax_ready(%rip)
@@ -1859,12 +1859,12 @@ asff_safety_check_file:
     # 2) call / callq -> clears volatile tracking (sc_taint, rdx_ready, rax_ready)
     leaq  saf_mnem(%rip), %rdi
     leaq  s_call(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   611f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_callq(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    62f
 611:
@@ -1878,12 +1878,12 @@ asff_safety_check_file:
     # 3) ret / retq -> S003 (_start), S001 (sp_delta != 0), S002 (unrestored callee-saved)
     leaq  saf_mnem(%rip), %rdi
     leaq  s_ret(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   621f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_retq(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    63f
 621:
@@ -1911,12 +1911,12 @@ asff_safety_check_file:
     # 4) jmp / ud2 -> terminator
     leaq  saf_mnem(%rip), %rdi
     leaq  s_jmp(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   631f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_ud2(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    64f
 631:
@@ -1927,12 +1927,12 @@ asff_safety_check_file:
     # 5) pushq / push -> sp_delta -= 8; if callee-saved reg, record in saved_mask & push_stack
     leaq  saf_mnem(%rip), %rdi
     leaq  s_pushq(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   641f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_push(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    65f
 641:
@@ -1956,12 +1956,12 @@ asff_safety_check_file:
     # 6) popq / pop -> sp_delta += 8; check callee-saved restore order (S002)
     leaq  saf_mnem(%rip), %rdi
     leaq  s_popq(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   651f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_pop(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    66f
 651:
@@ -2010,18 +2010,18 @@ asff_safety_check_file:
     # 7) subq / addq $imm, %rsp
     leaq  saf_mnem(%rip), %rdi
     leaq  s_subq(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   661f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_sub(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    662f
 661:
     leaq  saf_op2(%rip), %rdi
     leaq  s_rsp(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    67f
     leaq  saf_op1(%rip), %rdi
@@ -2034,18 +2034,18 @@ asff_safety_check_file:
 662:
     leaq  saf_mnem(%rip), %rdi
     leaq  s_addq(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   663f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_add(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    67f
 663:
     leaq  saf_op2(%rip), %rdi
     leaq  s_rsp(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    67f
     leaq  saf_op1(%rip), %rdi
@@ -2060,12 +2060,12 @@ asff_safety_check_file:
     # 8) leave / leaveq -> restores rsp to rbp and pops rbp
     leaq  saf_mnem(%rip), %rdi
     leaq  s_leave(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   671f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_leaveq(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    68f
 671:
@@ -2085,22 +2085,22 @@ asff_safety_check_file:
     # 9) cqto / cqo / cdq / cltd -> rdx_ready = 1
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cqto(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   681f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cqo(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   681f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cdq(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   681f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cltd(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    69f
 681:
@@ -2112,32 +2112,32 @@ asff_safety_check_file:
     # 10) div / divq / divl / idiv / idivq / idivl -> S006 if rdx_ready == 0
     leaq  saf_mnem(%rip), %rdi
     leaq  s_div(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   691f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_divq(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   691f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_divl(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   691f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_idiv(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   691f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_idivq(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jnz   691f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_idivl(%rip), %rsi
-    call  asmr_std_streq
+    call  std_streq
     testl %eax, %eax
     jz    70f
 691:
@@ -2157,12 +2157,12 @@ asff_safety_check_file:
     # cmp* and test* do NOT write their destination operand!
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cmp(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   .Lp2_next_stmt
     leaq  saf_mnem(%rip), %rdi
     leaq  s_test(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   .Lp2_next_stmt
 
@@ -2173,22 +2173,22 @@ asff_safety_check_file:
     # Only single-operand write mnemonics: inc/dec/neg/not
     leaq  saf_mnem(%rip), %rdi
     leaq  s_inc(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   701f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_dec(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   701f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_neg(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jnz   701f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_not(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jz    .Lp2_next_stmt
 701:
@@ -2242,7 +2242,7 @@ asff_safety_check_file:
     # xchg* also writes op1!
     leaq  saf_mnem(%rip), %rdi
     leaq  s_xchg(%rip), %rsi
-    call  asmr_std_starts_with
+    call  std_starts_with
     testl %eax, %eax
     jz    .Lp2_next_stmt
     leaq  saf_op1(%rip), %rdi
