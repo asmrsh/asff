@@ -13,6 +13,8 @@ repository = "https://github.com/asmrsh/asff"
 description = "Extremely fast assembly linter & formatter (Ruff for assembly), written in pure x86_64 assembly"
 
 [dependencies]
-asmr-std = "^0.2"
+sys-linux = "^0.1"
+asm-mem = "^0.1"
+asmr-std = "^0.3"
 clasm = "^0.2"
 asm-toml = "^0.1"
