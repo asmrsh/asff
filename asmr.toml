@@ -1,0 +1,18 @@
+[package]
+name = "asff"
+version = "0.1.0"
+kind = "bin"
+entry = "src/main.s"
+arch = ["x86_64"]
+os = ["linux"]
+abi = "sysv"
+assembler = "gas"
+symbol_prefix = "asff_"
+license = "MIT"
+repository = "https://github.com/asmrsh/asff"
+description = "Extremely fast assembly linter & formatter (Ruff for assembly), written in pure x86_64 assembly"
+
+[dependencies]
+asmr-std = "^0.2"
+clasm = "^0.2"
+asm-toml = "^0.1"
