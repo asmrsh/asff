@@ -8,24 +8,40 @@
 .include "clasm/ansi.inc"
 
 .section .rodata
-str_ver:        .asciz "asff 0.1.0 (x86_64-linux, pure x86_64 assembly, zero libc)\n"
+str_ver:        .asciz "asff 0.2.0 (x86_64-linux, pure x86_64 assembly, zero libc)\n"
 str_help:
-    .ascii "asff 0.1.0 — An extremely fast assembly linter & formatter (Ruff for assembly)\n"
+    .ascii "asff 0.2.0 — Rust-grade static safety verifier, linter & formatter for x86_64 assembly\n"
     .ascii "Powered by asmr-std, clasm, asm-toml (100% pure x86_64 assembly, zero libc)\n\n"
     .ascii "USAGE:\n"
-    .ascii "  asff check [path]            Lint .s/.inc/.asm files (default: src/ & include/)\n"
+    .ascii "  asff check [--no-asm] [path] Lint & safety-verify .s/.inc/.asm files (default: src/ & include/)\n"
     .ascii "  asff format [--check] [path] Format assembly files (or verify formatting)\n"
-    .ascii "  asff rule                    List all built-in lint rules\n"
+    .ascii "  asff rule                    List all 19 built-in safety & lint rules\n"
     .asciz "  asff --version | --help      Show version or help\n"
 
 str_rules:
-    .ascii "Built-in asff rules:\n"
+    .ascii "Built-in asff rules (19 total — inline suppress with `# asff: allow`):\n"
+    .ascii "  [Style & Hygiene]\n"
     .ascii "  W001  Trailing whitespace on line\n"
     .ascii "  W002  Tab character used for indentation (use 4 spaces)\n"
     .ascii "  W003  Windows CRLF (\\r\\n) line ending\n"
     .ascii "  W004  Missing final newline at EOF\n"
     .ascii "  N001  .globl symbol violates asmr.toml symbol_prefix\n"
-    .asciz "  I001  .inc header missing .ifndef include guard\n"
+    .ascii "  I001  .inc header missing .ifndef include guard\n"
+    .ascii "  [Static Safety Verifier (Rust-grade)]\n"
+    .ascii "  S001  Unbalanced stack pointer (push/pop or sub/add %rsp) at ret\n"
+    .ascii "  S002  Callee-saved register clobbered without save/restore or mismatched pop order\n"
+    .ascii "  S003  _start returns with `ret` instead of exit syscall (guaranteed SIGSEGV)\n"
+    .ascii "  S004  %rcx or %r11 read after `syscall` without reload (kernel clobbers both)\n"
+    .ascii "  S005  Bare numeric operand missing `$` prefix (dereferences absolute address)\n"
+    .ascii "  S006  div/idiv without initializing %rdx (SIGFPE / silent garbage)\n"
+    .ascii "  S007  W^X violation: section has both writable and executable flags (\"awx\")\n"
+    .ascii "  S008  Dangerous/privileged or 32-bit ABI instruction (int $0x80, hlt, cli, sti, in/out)\n"
+    .ascii "  S009  Global function falls through into next global function without terminator\n"
+    .ascii "  S010  Undefined local .L* branch target\n"
+    .ascii "  S011  syscall executed without setting syscall number in %rax\n"
+    .ascii "  S012  Unmatched .if/.ifdef/.ifndef/.endif or .macro/.endm directive\n"
+    .ascii "  [Assembler Verification]\n"
+    .asciz "  A001  GNU `as --fatal-warnings` syntax/operand/encoding verification failed\n"
 
 cmd_check:      .asciz "check"
 cmd_format:     .asciz "format"
@@ -41,6 +57,8 @@ str_bad_cmd:    .asciz "unknown command (run `asff --help`)"
 asff_g_argc:    .space 8
 .globl asff_g_argv
 asff_g_argv:    .space 8
+.globl asff_g_envp
+asff_g_envp:    .space 8
 
 .text
 .globl _start
@@ -48,6 +66,7 @@ _start:
     clasm_parse_argc_argv
     movq  %rdi, asff_g_argc(%rip)
     movq  %rsi, asff_g_argv(%rip)
+    movq  %rdx, asff_g_envp(%rip)
 
     cmpq  $2, %rdi
     jl    .Lhelp

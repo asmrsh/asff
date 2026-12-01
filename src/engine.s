@@ -4,6 +4,7 @@
 .include "asmr-std/syscall.inc"
 .include "asmr-std/mem.inc"
 .include "asmr-std/io.inc"
+.include "asmr-std/proc.inc"
 .include "clasm/args.inc"
 .include "clasm/ansi.inc"
 .include "asm-toml/toml.inc"
@@ -20,6 +21,14 @@ str_slash:       .asciz "/"
 str_colon:       .asciz ":"
 str_nl:          .asciz "\n"
 str_flag_chk:    .asciz "--check"
+str_flag_noasm:  .asciz "--no-asm"
+path_as:         .asciz "/usr/bin/as"
+arg_fatal:       .asciz "--fatal-warnings"
+arg_dash_I:      .asciz "-I"
+arg_inc_dir:     .asciz ".asmr/include"
+arg_dash_o:      .asciz "-o"
+arg_devnull:     .asciz "/dev/null"
+msg_a001:        .asciz ":1: \033[31mA001\033[0m assembler verification failed (`as --fatal-warnings`)\n"
 
 str_globl:       .asciz ".globl"
 str_global:      .asciz ".global"
@@ -53,12 +62,16 @@ eng_out_buf:     .space 262144
 eng_prefix:      .space 64
 eng_is_bin:      .space 8
 eng_mode:        .space 8     # 0=check, 1=format, 2=format --check
+eng_no_asm:      .space 8
 eng_files:       .space 8
+.globl asff_eng_errors
+asff_eng_errors:
 eng_errors:      .space 8
 eng_reformatted: .space 8
 eng_num_buf:     .space 32
 eng_sym_buf:     .space 128
 eng_msg_buf:     .space 512
+eng_as_argv:     .space 80
 eng_dent_buf:    .space 8192
 eng_path_stack:  .space 8192  # up to 8 nested dirs * 1024
 
@@ -143,6 +156,7 @@ asff_is_asm_file:
     ret
 
 # Print "<path>:<line>" helper (rdi=path, rsi=line)
+.globl asff_print_loc
 asff_print_loc:
     pushq %rsi
     call  asmr_std_print
@@ -389,13 +403,64 @@ asff_check_file:
 .Lchk_eof:
     # I001: .inc header missing .ifndef guard
     cmpq  $2, 0(%rsp)
-    jne   .Lchk_done
+    jne   .Lchk_safety
     cmpq  $0, 8(%rsp)
-    jne   .Lchk_done
+    jne   .Lchk_safety
     incq  eng_errors(%rip)
     movq  %r12, %rdi
     call  asmr_std_print
     leaq  msg_i001(%rip), %rdi
+    call  asmr_std_print
+
+.Lchk_safety:
+    # Layer 2: Rust-grade static safety verifier (S001-S012)
+    movq  %r12, %rdi
+    leaq  eng_file_buf(%rip), %rsi
+    movq  %r13, %rdx
+    movq  0(%rsp), %rcx
+    call  asff_safety_check_file
+
+    # Layer 3: GNU `as --fatal-warnings` dry-run verification on .s files (A001)
+    cmpq  $1, 0(%rsp)
+    jne   .Lchk_done
+    cmpq  $0, eng_no_asm(%rip)
+    jne   .Lchk_done
+    # Only run `as` on `.s` files (not `.asm` which may be NASM syntax)
+    movq  %r12, %rdi
+    call  asmr_std_strlen
+    cmpq  $2, %rax
+    jl    .Lchk_done
+    cmpb  $'.', -2(%r12,%rax,1)
+    jne   .Lchk_done
+    cmpb  $'s', -1(%r12,%rax,1)
+    jne   .Lchk_done
+
+    leaq  eng_as_argv(%rip), %rax
+    leaq  path_as(%rip), %rcx
+    movq  %rcx, 0(%rax)
+    leaq  arg_fatal(%rip), %rcx
+    movq  %rcx, 8(%rax)
+    leaq  arg_dash_I(%rip), %rcx
+    movq  %rcx, 16(%rax)
+    leaq  arg_inc_dir(%rip), %rcx
+    movq  %rcx, 24(%rax)
+    leaq  arg_dash_o(%rip), %rcx
+    movq  %rcx, 32(%rax)
+    leaq  arg_devnull(%rip), %rcx
+    movq  %rcx, 40(%rax)
+    movq  %r12, 48(%rax)
+    movq  $0, 56(%rax)
+
+    leaq  path_as(%rip), %rdi
+    leaq  eng_as_argv(%rip), %rsi
+    movq  asff_g_envp(%rip), %rdx
+    call  asmr_std_spawn_wait
+    testq %rax, %rax
+    jz    .Lchk_done
+    incq  eng_errors(%rip)
+    movq  %r12, %rdi
+    call  asmr_std_print
+    leaq  msg_a001(%rip), %rdi
     call  asmr_std_print
 
 .Lchk_done:
@@ -678,8 +743,14 @@ asff_find_target:
 .globl asff_run_check
 asff_run_check:
     movq  $0, eng_mode(%rip)
+    movq  $0, eng_no_asm(%rip)
     movq  $0, eng_files(%rip)
     movq  $0, eng_errors(%rip)
+    movq  asff_g_argc(%rip), %rdi
+    movq  asff_g_argv(%rip), %rsi
+    leaq  str_flag_noasm(%rip), %rdx
+    call  clasm_has_flag
+    movq  %rax, eng_no_asm(%rip)
     call  asff_load_config
 
     call  asff_find_target
