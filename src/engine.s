@@ -113,47 +113,38 @@ asff_load_config:
 
 # Check if filename (rdi) ends with .s, .inc, or .asm -> rax = 1/0 (2 if .inc)
 asff_is_asm_file:
-    pushq %rdi
-    call  asmr_std_strlen
-    popq  %rdi
-    cmpq  $2, %rax
-    jl    .Lno
-    # .s
-    cmpb  $'.', -2(%rdi,%rax,1)
-    jne   1f
-    cmpb  $'s', -1(%rdi,%rax,1)
-    jne   1f
-    movl  $1, %eax
-    ret
-1:
-    cmpq  $4, %rax
-    jl    .Lno
-    # .inc
-    cmpb  $'.', -4(%rdi,%rax,1)
-    jne   2f
-    cmpb  $'i', -3(%rdi,%rax,1)
-    jne   2f
-    cmpb  $'n', -2(%rdi,%rax,1)
-    jne   2f
-    cmpb  $'c', -1(%rdi,%rax,1)
-    jne   2f
-    movl  $2, %eax
-    ret
-2:
-    # .asm
-    cmpb  $'.', -4(%rdi,%rax,1)
-    jne   .Lno
-    cmpb  $'a', -3(%rdi,%rax,1)
-    jne   .Lno
-    cmpb  $'s', -2(%rdi,%rax,1)
-    jne   .Lno
-    cmpb  $'m', -1(%rdi,%rax,1)
-    jne   .Lno
-    movl  $1, %eax
-    ret
-.Lno:
+    pushq %rbx
+    movq  %rdi, %rbx
+    leaq  asff_ext_s(%rip), %rsi
+    call  asm_mem_ends_with
+    testl %eax, %eax
+    jnz   .Liaf_one
+    movq  %rbx, %rdi
+    leaq  asff_ext_inc(%rip), %rsi
+    call  asm_mem_ends_with
+    testl %eax, %eax
+    jnz   .Liaf_two
+    movq  %rbx, %rdi
+    leaq  asff_ext_asm(%rip), %rsi
+    call  asm_mem_ends_with
+    testl %eax, %eax
+    jnz   .Liaf_one
     xorl  %eax, %eax
+    popq  %rbx
     ret
+.Liaf_one:
+    movl  $1, %eax
+    popq  %rbx
+    ret
+.Liaf_two:
+    movl  $2, %eax
+    popq  %rbx
+    ret
+.section .rodata
+asff_ext_s:   .asciz ".s"
+asff_ext_inc: .asciz ".inc"
+asff_ext_asm: .asciz ".asm"
+.text
 
 # Print "<path>:<line>" helper (rdi=path, rsi=line)
 .globl asff_print_loc
@@ -737,6 +728,40 @@ asff_find_target:
     movq  (%rdx,%r8,8), %rax
     ret
 
+# Shared helper: walk explicit CLI target or default src/ + include/
+asff_walk_targets:
+    call  asff_find_target
+    testq %rax, %rax
+    jz    1f
+    movq  %rax, %rdi
+    xorq  %rsi, %rsi
+    jmp   asff_walk_path
+1:
+    leaq  dir_src(%rip), %rdi
+    xorq  %rsi, %rsi
+    call  asff_walk_path
+    leaq  dir_inc(%rip), %rdi
+    xorq  %rsi, %rsi
+    jmp   asff_walk_path
+
+# Shared helper: print "<prefix><eng_files> file(s) checked)" as ok banner
+asff_print_ok_files:
+    movq  %rdi, %rsi
+    leaq  eng_msg_buf(%rip), %rdi
+    call  asmr_std_strcpy
+    pushq %rax
+    movq  eng_files(%rip), %rdi
+    leaq  eng_num_buf(%rip), %rsi
+    call  asmr_std_u64_to_dec
+    popq  %rdi
+    leaq  eng_num_buf(%rip), %rsi
+    call  asmr_std_strcpy
+    movq  %rax, %rdi
+    leaq  msg_files_end(%rip), %rsi
+    call  asmr_std_strcpy
+    leaq  eng_msg_buf(%rip), %rdi
+    jmp   clasm_print_ok
+
 # ============================================================================
 # asff check [path]
 # ============================================================================
@@ -752,39 +777,12 @@ asff_run_check:
     call  clasm_has_flag
     movq  %rax, eng_no_asm(%rip)
     call  asff_load_config
+    call  asff_walk_targets
 
-    call  asff_find_target
-    testq %rax, %rax
-    jz    1f
-    movq  %rax, %rdi
-    xorq  %rsi, %rsi
-    call  asff_walk_path
-    jmp   2f
-1:
-    leaq  dir_src(%rip), %rdi
-    xorq  %rsi, %rsi
-    call  asff_walk_path
-    leaq  dir_inc(%rip), %rdi
-    xorq  %rsi, %rsi
-    call  asff_walk_path
-2:
     cmpq  $0, eng_errors(%rip)
     jne   3f
-    leaq  eng_msg_buf(%rip), %rdi
-    leaq  msg_all_ok(%rip), %rsi
-    call  asmr_std_strcpy
-    pushq %rax
-    movq  eng_files(%rip), %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_u64_to_dec
-    popq  %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_strcpy
-    movq  %rax, %rdi
-    leaq  msg_files_end(%rip), %rsi
-    call  asmr_std_strcpy
-    leaq  eng_msg_buf(%rip), %rdi
-    call  clasm_print_ok
+    leaq  msg_all_ok(%rip), %rdi
+    call  asff_print_ok_files
     xorq  %rax, %rax
     ret
 3:
@@ -832,39 +830,12 @@ asff_run_format:
 0:
     movq  $0, eng_files(%rip)
     movq  $0, eng_reformatted(%rip)
+    call  asff_walk_targets
 
-    call  asff_find_target
-    testq %rax, %rax
-    jz    1f
-    movq  %rax, %rdi
-    xorq  %rsi, %rsi
-    call  asff_walk_path
-    jmp   2f
-1:
-    leaq  dir_src(%rip), %rdi
-    xorq  %rsi, %rsi
-    call  asff_walk_path
-    leaq  dir_inc(%rip), %rdi
-    xorq  %rsi, %rsi
-    call  asff_walk_path
-2:
     cmpq  $0, eng_reformatted(%rip)
     jne   3f
-    leaq  eng_msg_buf(%rip), %rdi
-    leaq  msg_fmt_clean(%rip), %rsi
-    call  asmr_std_strcpy
-    pushq %rax
-    movq  eng_files(%rip), %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_u64_to_dec
-    popq  %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  asmr_std_strcpy
-    movq  %rax, %rdi
-    leaq  msg_files_end(%rip), %rsi
-    call  asmr_std_strcpy
-    leaq  eng_msg_buf(%rip), %rdi
-    call  clasm_print_ok
+    leaq  msg_fmt_clean(%rip), %rdi
+    call  asff_print_ok_files
     xorq  %rax, %rax
     ret
 3:
