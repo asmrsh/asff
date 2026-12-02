@@ -14,12 +14,13 @@ jobs:
           submodules: recursive
       - uses: asmrsh/setup-asmr@v1
         with:
+          install-asff: false
           sync: true
       - name: Build asff
         run: asmr build
       - name: Self Safety & Style Check
         run: |
-          .asmr/build/asff check
-          .asmr/build/asff format --check
+          ./build/asff check
+          ./build/asff format --check
       - name: Run 38-Case Adversarial Safety Test Suite
         run: ./tests/adversarial.sh

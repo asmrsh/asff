@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ASFF="${1:-$(pwd)/.asmr/build/asff}"
+ASFF="${1:-$(pwd)/build/asff}"
 TMP="$(mktemp -d /tmp/asff-torture-XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
 
