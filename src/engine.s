@@ -15,20 +15,35 @@ sec_pkg:         .asciz "package"
 key_pfx:         .asciz "symbol_prefix"
 key_kind:        .asciz "kind"
 val_bin:         .asciz "bin"
-dir_src:         .asciz "src"
-dir_inc:         .asciz "include"
+dir_dot:         .asciz "."
+dir_build:       .asciz "build"
 str_slash:       .asciz "/"
 str_colon:       .asciz ":"
+str_comma:       .asciz ","
+str_dash:        .asciz "-"
+str_lparen:      .asciz " ("
+str_rparen:      .asciz "x)"
+str_more_a:      .asciz " (+"
+str_more_b:      .asciz " more)"
+str_sum_a:       .asciz "  ... and "
+str_sum_b:       .asciz " more file(s) ("
 str_nl:          .asciz "\n"
 str_flag_chk:    .asciz "--check"
 str_flag_noasm:  .asciz "--no-asm"
+str_flag_noign:  .asciz "--no-ignore"
+str_flag_match:  .asciz "--match"
+str_flag_m:      .asciz "-m"
+str_flag_excl:   .asciz "--exclude"
+str_flag_e:      .asciz "-e"
+str_note_dial_a: .asciz "  note: skipped "
+str_note_dial_b: .asciz " non-x86_64/non-GAS file(s) (unsupported dialect)\n"
 path_as:         .asciz "/usr/bin/as"
 arg_fatal:       .asciz "--fatal-warnings"
 arg_dash_I:      .asciz "-I"
 arg_inc_dir:     .asciz ".asmr/include"
 arg_dash_o:      .asciz "-o"
 arg_devnull:     .asciz "/dev/null"
-msg_a001:        .asciz ":1: \033[31mA001\033[0m assembler verification failed (`as --fatal-warnings`)\n"
+msg_a001:        .asciz ": \033[31mA001\033[0m assembler verification failed (`as --fatal-warnings`)\n"
 
 str_globl:       .asciz ".globl"
 str_global:      .asciz ".global"
@@ -42,7 +57,7 @@ msg_w004:        .asciz ": \033[33mW004\033[0m missing final newline at EOF\n"
 msg_n001_a:      .asciz ": \033[31mN001\033[0m global symbol `"
 msg_n001_b:      .asciz "` does not match symbol_prefix `"
 msg_n001_c:      .asciz "`\n"
-msg_i001:        .asciz ":1: \033[33mI001\033[0m .inc header missing .ifndef include guard\n"
+msg_i001:        .asciz ": \033[33mI001\033[0m .inc header missing .ifndef include guard\n"
 
 msg_all_ok:      .asciz "All checks passed! ("
 msg_files_end:   .asciz " file(s) checked)"
@@ -63,6 +78,10 @@ eng_prefix:      .space 64
 eng_is_bin:      .space 8
 eng_mode:        .space 8     # 0=check, 1=format, 2=format --check
 eng_no_asm:      .space 8
+eng_no_ignore:   .space 8
+eng_match_rx:    .space 8
+eng_exclude_rx:  .space 8
+eng_skipped_dial:.space 8
 eng_files:       .space 8
 .globl asff_eng_errors
 asff_eng_errors:
@@ -74,6 +93,19 @@ eng_msg_buf:     .space 512
 eng_as_argv:     .space 80
 eng_dent_buf:    .space 8192
 eng_path_stack:  .space 8192  # up to 8 nested dirs * 1024
+
+# Diagnostic template-grouping + line-range RLE engine
+# Per-file slot (128B each, 64 slots = 8192B):
+#   +0: msg_ptr (8B), +8: total_cnt (8B), +16: range_cnt (8B, max 5),
+#   +24: overflow_cnt (8B), +32..111: 5 * (start:8B, end:8B)
+diag_path:       .space 8
+diag_slot_cnt:   .space 8
+diag_slots:      .space 8192
+
+# Cross-file global template summary (32B each, 64 slots = 2048B):
+#   +0: msg_ptr (8B), +8: file_cnt (8B), +16: supp_files (8B), +24: supp_hits (8B)
+diag_glob_cnt:   .space 8
+diag_glob_tbl:   .space 2048
 
 .text
 
@@ -146,6 +178,13 @@ asff_ext_inc: .asciz ".inc"
 asff_ext_asm: .asciz ".asm"
 .text
 
+# Print u64 in %rdi as decimal
+asff_print_u64:
+    leaq  eng_num_buf(%rip), %rsi
+    call  std_u64_to_dec
+    leaq  eng_num_buf(%rip), %rdi
+    jmp   std_print
+
 # Print "<path>:<line>" helper (rdi=path, rsi=line)
 .globl asff_print_loc
 asff_print_loc:
@@ -154,10 +193,457 @@ asff_print_loc:
     leaq  str_colon(%rip), %rdi
     call  std_print
     popq  %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_u64_to_dec
-    leaq  eng_num_buf(%rip), %rdi
+    jmp   asff_print_u64
+
+# Reset cross-file template summary table (called once per `asff check` run)
+asff_diag_init_run:
+    movq  $0, diag_glob_cnt(%rip)
+    movq  $0, diag_slot_cnt(%rip)
+    ret
+
+# Reset per-file template table: rdi = path
+asff_diag_reset:
+    movq  %rdi, diag_path(%rip)
+    movq  $0, diag_slot_cnt(%rip)
+    ret
+
+# Record one diagnostic with automatic template grouping & line-range RLE:
+#   rdi = lineno, rsi = static msg_ptr
+.globl asff_diag_emit
+asff_diag_emit:
+    incq  eng_errors(%rip)
+    leaq  diag_slots(%rip), %r8
+    movq  diag_slot_cnt(%rip), %rcx
+    xorq  %r9, %r9
+1:
+    cmpq  %rcx, %r9
+    jge   2f
+    cmpq  %rsi, 0(%r8)
+    je    3f
+    addq  $128, %r8
+    incq  %r9
+    jmp   1b
+2:
+    # New template slot
+    cmpq  $64, %rcx
+    jge   .Lde_fallback
+    movq  %rsi, 0(%r8)
+    movq  $1, 8(%r8)
+    movq  $1, 16(%r8)
+    movq  $0, 24(%r8)
+    movq  %rdi, 32(%r8)
+    movq  %rdi, 40(%r8)
+    incq  diag_slot_cnt(%rip)
+    ret
+3:
+    # Existing template slot in %r8
+    incq  8(%r8)
+    movq  16(%r8), %rcx
+    decq  %rcx
+    shlq  $4, %rcx
+    movq  40(%r8,%rcx,1), %rax
+    cmpq  %rax, %rdi
+    je    .Lde_done
+    leaq  1(%rax), %rdx
+    cmpq  %rdx, %rdi
+    jne   4f
+    movq  %rdi, 40(%r8,%rcx,1)
+    ret
+4:
+    movq  16(%r8), %rcx
+    cmpq  $5, %rcx
+    jge   5f
+    movq  %rcx, %rdx
+    shlq  $4, %rdx
+    movq  %rdi, 32(%r8,%rdx,1)
+    movq  %rdi, 40(%r8,%rdx,1)
+    incq  16(%r8)
+    ret
+5:
+    incq  24(%r8)
+.Lde_done:
+    ret
+.Lde_fallback:
+    pushq %rsi
+    movq  %rdi, %rsi
+    movq  diag_path(%rip), %rdi
+    call  asff_print_loc
+    popq  %rdi
     jmp   std_print
+
+# Flush compressed diagnostics for the current file (and fold cross-file repeats)
+asff_diag_flush:
+    pushq %rbx
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+
+    leaq  diag_slots(%rip), %r12
+    movq  diag_slot_cnt(%rip), %r13
+    xorq  %r14, %r14
+
+.Ldf_loop:
+    cmpq  %r13, %r14
+    jge   .Ldf_done
+
+    # Register/update template in cross-file global table
+    movq  0(%r12), %rsi
+    leaq  diag_glob_tbl(%rip), %rbx
+    movq  diag_glob_cnt(%rip), %rcx
+    xorq  %rdx, %rdx
+1:
+    cmpq  %rcx, %rdx
+    jge   2f
+    cmpq  %rsi, 0(%rbx)
+    je    3f
+    addq  $32, %rbx
+    incq  %rdx
+    jmp   1b
+2:
+    cmpq  $64, %rcx
+    jge   .Ldf_print
+    movq  %rsi, 0(%rbx)
+    movq  $0, 8(%rbx)
+    movq  $0, 16(%rbx)
+    movq  $0, 24(%rbx)
+    incq  diag_glob_cnt(%rip)
+3:
+    incq  8(%rbx)
+    cmpq  $5, 8(%rbx)
+    jle   .Ldf_print
+    incq  16(%rbx)
+    movq  8(%r12), %rax
+    addq  %rax, 24(%rbx)
+    jmp   .Ldf_next
+
+.Ldf_print:
+    movq  diag_path(%rip), %rdi
+    call  std_print
+    leaq  str_colon(%rip), %rdi
+    call  std_print
+
+    xorq  %r15, %r15
+.Ldf_rloop:
+    cmpq  16(%r12), %r15
+    jge   .Ldf_rafter
+    testq %r15, %r15
+    jz    1f
+    leaq  str_comma(%rip), %rdi
+    call  std_print
+1:
+    movq  %r15, %rax
+    shlq  $4, %rax
+    movq  32(%r12,%rax,1), %rdi
+    movq  40(%r12,%rax,1), %rbx
+    call  asff_print_u64
+    movq  %r15, %rax
+    shlq  $4, %rax
+    cmpq  32(%r12,%rax,1), %rbx
+    jle   2f
+    leaq  str_dash(%rip), %rdi
+    call  std_print
+    movq  %rbx, %rdi
+    call  asff_print_u64
+2:
+    incq  %r15
+    jmp   .Ldf_rloop
+
+.Ldf_rafter:
+    cmpq  $0, 24(%r12)
+    jle   1f
+    leaq  str_more_a(%rip), %rdi
+    call  std_print
+    movq  24(%r12), %rdi
+    call  asff_print_u64
+    leaq  str_more_b(%rip), %rdi
+    call  std_print
+    jmp   2f
+1:
+    cmpq  $1, 8(%r12)
+    jle   2f
+    leaq  str_lparen(%rip), %rdi
+    call  std_print
+    movq  8(%r12), %rdi
+    call  asff_print_u64
+    leaq  str_rparen(%rip), %rdi
+    call  std_print
+2:
+    movq  0(%r12), %rdi
+    call  std_print
+
+.Ldf_next:
+    addq  $128, %r12
+    incq  %r14
+    jmp   .Ldf_loop
+
+.Ldf_done:
+    movq  $0, diag_slot_cnt(%rip)
+    popq  %r15
+    popq  %r14
+    popq  %r13
+    popq  %r12
+    popq  %rbx
+    ret
+
+# Print cross-file suppressed template summaries at end of `asff check`
+asff_diag_flush_summary:
+    pushq %r12
+    pushq %r13
+    pushq %r14
+
+    leaq  diag_glob_tbl(%rip), %r12
+    movq  diag_glob_cnt(%rip), %r13
+    xorq  %r14, %r14
+1:
+    cmpq  %r13, %r14
+    jge   3f
+    cmpq  $0, 16(%r12)
+    jle   2f
+    leaq  str_sum_a(%rip), %rdi
+    call  std_print
+    movq  16(%r12), %rdi
+    call  asff_print_u64
+    leaq  str_sum_b(%rip), %rdi
+    call  std_print
+    movq  24(%r12), %rdi
+    call  asff_print_u64
+    leaq  str_rparen(%rip), %rdi
+    call  std_print
+    movq  0(%r12), %rdi
+    call  std_print
+2:
+    addq  $32, %r12
+    incq  %r14
+    jmp   1b
+3:
+    popq  %r14
+    popq  %r13
+    popq  %r12
+    ret
+
+# Detect non-x86_64 / non-GAS assembly dialect (RGBDS, NASM, Z80, ARM, etc.)
+#   rdi = buf, rsi = len -> rax = 1 (unsupported non-GAS) / 0 (GAS x86_64)
+asff_detect_non_gas:
+    pushq %rbp
+    pushq %rbx
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+
+    movq  %rdi, %r12           # cursor
+    # Cap scan to first 8192 bytes for O(1) speed
+    cmpq  $8192, %rsi
+    jle   1f
+    movq  $8192, %rsi
+1:
+    leaq  (%rdi,%rsi,1), %r13  # end
+    xorq  %r14, %r14           # gas_score
+    xorq  %r15, %r15           # foreign_score
+
+.Ldng_line:
+    cmpq  %r13, %r12
+    jge   .Ldng_done
+
+    # Find end of line -> %rbx
+    movq  %r12, %rbx
+2:
+    cmpq  %r13, %rbx
+    jge   3f
+    cmpb  $'\n', (%rbx)
+    je    3f
+    incq  %rbx
+    jmp   2b
+3:
+    # Skip leading whitespace -> %rbp
+    movq  %r12, %rbp
+4:
+    cmpq  %rbx, %rbp
+    jge   .Ldng_next
+    movzbl (%rbp), %eax
+    cmpl  $' ', %eax
+    je    41f
+    cmpl  $'\t', %eax
+    jne   5f
+41:
+    incq  %rbp
+    jmp   4b
+5:
+    # Leading ';' comment -> strong non-GAS signal
+    cmpb  $';', (%rbp)
+    jne   6f
+    addq  $2, %r15
+    jmp   .Ldng_next
+6:
+    # Leading '#' comment -> neutral/GAS
+    cmpb  $'#', (%rbp)
+    je    .Ldng_next
+
+    # Leading '.' -> check GAS directives
+    cmpb  $'.', (%rbp)
+    jne   7f
+    movq  %rbp, %rdi
+    leaq  dng_gas_tbl(%rip), %rsi
+    call  asff_match_prefix_tbl
+    testl %eax, %eax
+    jz    7f
+    addq  $2, %r14
+    jmp   .Ldng_scan_chars
+7:
+    # Check RGBDS / Intel / Z80 keywords at start of line
+    movq  %rbp, %rdi
+    leaq  dng_for_tbl(%rip), %rsi
+    call  asff_match_prefix_tbl
+    testl %eax, %eax
+    jz    .Ldng_scan_chars
+    addq  $2, %r15
+
+.Ldng_scan_chars:
+    # Scan line tokens for AT&T '%r'/'%e'/'%x' regs vs RGBDS '::' / inline ';'
+    movq  %rbp, %rcx
+8:
+    cmpq  %rbx, %rcx
+    jge   .Ldng_next
+    movzbl (%rcx), %eax
+    cmpl  $'#', %eax
+    je    .Ldng_next
+    cmpl  $'%', %eax
+    jne   81f
+    leaq  1(%rcx), %rdx
+    cmpq  %rbx, %rdx
+    jge   82f
+    movzbl (%rdx), %edx
+    cmpl  $'r', %edx
+    je    80f
+    cmpl  $'e', %edx
+    je    80f
+    cmpl  $'x', %edx
+    jne   82f
+80:
+    addq  $2, %r14
+    jmp   82f
+81:
+    cmpl  $':', %eax
+    jne   82f
+    leaq  1(%rcx), %rdx
+    cmpq  %rbx, %rdx
+    jge   82f
+    cmpb  $':', (%rdx)
+    jne   82f
+    addq  $2, %r15
+82:
+    incq  %rcx
+    jmp   8b
+
+.Ldng_next:
+    movq  %rbx, %r12
+    cmpq  %r13, %r12
+    jge   .Ldng_done
+    incq  %r12
+    jmp   .Ldng_line
+
+.Ldng_done:
+    xorq  %rax, %rax
+    cmpq  %r14, %r15
+    jle   9f
+    movq  $1, %rax
+9:
+    popq  %r15
+    popq  %r14
+    popq  %r13
+    popq  %r12
+    popq  %rbx
+    popq  %rbp
+    ret
+
+# Helper: check if string %rdi starts with any NUL-separated prefix in %rsi (double-NUL terminated)
+asff_match_prefix_tbl:
+    pushq %r12
+    pushq %r13
+    movq  %rdi, %r12
+    movq  %rsi, %r13
+1:
+    cmpb  $0, (%r13)
+    je    2f
+    movq  %r12, %rdi
+    movq  %r13, %rsi
+    call  std_starts_with
+    testl %eax, %eax
+    jnz   3f
+    movq  %r13, %rdi
+    call  std_strlen
+    leaq  1(%r13,%rax,1), %r13
+    jmp   1b
+2:
+    xorl  %eax, %eax
+3:
+    popq  %r13
+    popq  %r12
+    ret
+
+.section .rodata
+dng_gas_tbl:
+    .asciz ".text"
+    .asciz ".data"
+    .asciz ".bss"
+    .asciz ".rodata"
+    .asciz ".section"
+    .asciz ".globl"
+    .asciz ".global"
+    .asciz ".extern"
+    .asciz ".include"
+    .asciz ".ifndef"
+    .asciz ".endif"
+    .asciz ".equ"
+    .asciz ".macro"
+    .asciz ".endm"
+    .asciz ".asciz"
+    .asciz ".ascii"
+    .asciz ".space"
+    .asciz ".quad"
+    .asciz ".long"
+    .asciz ".byte"
+    .asciz ".word"
+    .asciz ".align"
+    .asciz ".p2align"
+    .byte  0
+
+dng_for_tbl:
+    .asciz "SECTION "
+    .asciz "section "
+    .asciz "INCLUDE "
+    .asciz "include "
+    .asciz "INCBIN "
+    .asciz "EXPORT "
+    .asciz "DEF "
+    .asciz "def "
+    .asciz "EQU "
+    .asciz "MACRO"
+    .asciz "ENDM"
+    .asciz "ENDC"
+    .asciz "IF "
+    .asciz "if !def("
+    .asciz "if def("
+    .asciz "ASSERT "
+    .asciz "CHARMAP "
+    .asciz "db "
+    .asciz "dw "
+    .asciz "dl "
+    .asciz "ds "
+    .asciz "ld "
+    .asciz "ldh "
+    .asciz "jr "
+    .asciz "jp "
+    .asciz "cp "
+    .asciz "rst "
+    .asciz "reti"
+    .asciz "global "
+    .asciz "extern "
+    .asciz "bits "
+    .byte  0
+
+.text
 
 # Lint one file: rdi = path, rsi = file_type (1=.s/.asm, 2=.inc)
 asff_check_file:
@@ -171,6 +657,7 @@ asff_check_file:
     movq  %rdi, %r12          # path
     movq  %rsi, 0(%rsp)       # file_type
     movq  $0, 8(%rsp)         # saw_ifndef
+    movq  $0, 16(%rsp)        # is_non_gas
 
     leaq  eng_file_buf(%rip), %rsi
     movq  $262144, %rdx
@@ -182,16 +669,21 @@ asff_check_file:
     testq %r13, %r13
     jz    .Lchk_done
 
+    leaq  eng_file_buf(%rip), %rdi
+    movq  %r13, %rsi
+    call  asff_detect_non_gas
+    movq  %rax, 16(%rsp)
+
+    movq  %r12, %rdi
+    call  asff_diag_reset
+
     # W004: check final newline
     leaq  eng_file_buf(%rip), %rbx
     cmpb  $'\n', -1(%rbx,%r13,1)
     je    1f
-    incq  eng_errors(%rip)
-    movq  %r12, %rdi
-    movq  $1, %rsi
-    call  asff_print_loc
-    leaq  msg_w004(%rip), %rdi
-    call  std_print
+    movq  $1, %rdi
+    leaq  msg_w004(%rip), %rsi
+    call  asff_diag_emit
 1:
     # Line-by-line scan
     leaq  eng_file_buf(%rip), %r14   # line start
@@ -219,13 +711,10 @@ asff_check_file:
     cmpb  $'\r', -1(%rcx)
     jne   4f
     decq  %rcx
-    incq  eng_errors(%rip)
     pushq %rcx
-    movq  %r12, %rdi
-    movq  %rbp, %rsi
-    call  asff_print_loc
-    leaq  msg_w003(%rip), %rdi
-    call  std_print
+    movq  %rbp, %rdi
+    leaq  msg_w003(%rip), %rsi
+    call  asff_diag_emit
     popq  %rcx
 4:
     # W001: trailing space or tab before newline
@@ -237,13 +726,10 @@ asff_check_file:
     cmpl  $'\t', %eax
     jne   5f
 41:
-    incq  eng_errors(%rip)
     pushq %rcx
-    movq  %r12, %rdi
-    movq  %rbp, %rsi
-    call  asff_print_loc
-    leaq  msg_w001(%rip), %rdi
-    call  std_print
+    movq  %rbp, %rdi
+    leaq  msg_w001(%rip), %rsi
+    call  asff_diag_emit
     popq  %rcx
 5:
     # W002: leading tab
@@ -256,13 +742,10 @@ asff_check_file:
     je    52f
     cmpl  $'\t', %eax
     jne   6f
-    incq  eng_errors(%rip)
     pushq %rcx
-    movq  %r12, %rdi
-    movq  %rbp, %rsi
-    call  asff_print_loc
-    leaq  msg_w002(%rip), %rdi
-    call  std_print
+    movq  %rbp, %rdi
+    leaq  msg_w002(%rip), %rsi
+    call  asff_diag_emit
     popq  %rcx
     jmp   6f
 52:
@@ -392,19 +875,23 @@ asff_check_file:
     jmp   .Lline_loop
 
 .Lchk_eof:
+    # Skip x86-64 GAS-specific rules (I001, S001-S012, M001-M012, A001) on unsupported dialects
+    cmpq  $0, 16(%rsp)
+    je    1f
+    incq  eng_skipped_dial(%rip)
+    jmp   .Lchk_flush
+1:
     # I001: .inc header missing .ifndef guard
     cmpq  $2, 0(%rsp)
     jne   .Lchk_safety
     cmpq  $0, 8(%rsp)
     jne   .Lchk_safety
-    incq  eng_errors(%rip)
-    movq  %r12, %rdi
-    call  std_print
-    leaq  msg_i001(%rip), %rdi
-    call  std_print
+    movq  $1, %rdi
+    leaq  msg_i001(%rip), %rsi
+    call  asff_diag_emit
 
 .Lchk_safety:
-    # Layer 2: Rust-grade static safety verifier (S001-S012)
+    # Layer 2: Rust-grade static safety verifier (S001-S012, M001-M012)
     movq  %r12, %rdi
     leaq  eng_file_buf(%rip), %rsi
     movq  %r13, %rdx
@@ -413,18 +900,18 @@ asff_check_file:
 
     # Layer 3: GNU `as --fatal-warnings` dry-run verification on .s files (A001)
     cmpq  $1, 0(%rsp)
-    jne   .Lchk_done
+    jne   .Lchk_flush
     cmpq  $0, eng_no_asm(%rip)
-    jne   .Lchk_done
+    jne   .Lchk_flush
     # Only run `as` on `.s` files (not `.asm` which may be NASM syntax)
     movq  %r12, %rdi
     call  std_strlen
     cmpq  $2, %rax
-    jl    .Lchk_done
+    jl    .Lchk_flush
     cmpb  $'.', -2(%r12,%rax,1)
-    jne   .Lchk_done
+    jne   .Lchk_flush
     cmpb  $'s', -1(%r12,%rax,1)
-    jne   .Lchk_done
+    jne   .Lchk_flush
 
     leaq  eng_as_argv(%rip), %rax
     leaq  path_as(%rip), %rcx
@@ -447,12 +934,13 @@ asff_check_file:
     movq  asff_g_envp(%rip), %rdx
     call  std_spawn_wait
     testq %rax, %rax
-    jz    .Lchk_done
-    incq  eng_errors(%rip)
-    movq  %r12, %rdi
-    call  std_print
-    leaq  msg_a001(%rip), %rdi
-    call  std_print
+    jz    .Lchk_flush
+    movq  $1, %rdi
+    leaq  msg_a001(%rip), %rsi
+    call  asff_diag_emit
+
+.Lchk_flush:
+    call  asff_diag_flush
 
 .Lchk_done:
     addq  $24, %rsp
@@ -604,7 +1092,7 @@ asff_walk_path:
     pushq %r13
     pushq %r14
     pushq %r15
-    subq  $1032, %rsp         # [rsp..1023] = child path buffer
+    subq  $1048, %rsp         # [rsp..1023] = child path, 1024 = dents_len, 1032 = ign_saved
     movq  %rdi, %r12
     movq  %rsi, %r13
 
@@ -621,11 +1109,39 @@ asff_walk_path:
     cmpq  $6, %r13
     jge   .Lwalk_close
 
-    # Allocate local 4KB dents buffer on stack? Use mmap for recursion safety
+    # Check .gitignore / --exclude on subdirectories (depth > 0)
+    testq %r13, %r13
+    jz    .Lwalk_dir_enter
+    cmpq  $0, eng_no_ignore(%rip)
+    jne   1f
+    movq  %r12, %rdi
+    movq  $1, %rsi
+    call  asff_ignore_match
+    testq %rax, %rax
+    jnz   .Lwalk_close
+1:
+    movq  eng_exclude_rx(%rip), %rdi
+    testq %rdi, %rdi
+    jz    .Lwalk_dir_enter
+    movq  %r12, %rsi
+    call  asff_regex_match
+    testl %eax, %eax
+    jnz   .Lwalk_close
+
+.Lwalk_dir_enter:
+    # Load per-directory .gitignore (saving rule count to restore on exit)
+    movq  $0, 1032(%rsp)
+    cmpq  $0, eng_no_ignore(%rip)
+    jne   2f
+    call  asff_ignore_save
+    movq  %rax, 1032(%rsp)
+    movq  %r12, %rdi
+    call  asff_ignore_load_dir
+2:
     movq  $8192, %rdi
     call  std_alloc
     testq %rax, %rax
-    jz    .Lwalk_close
+    jz    .Lwalk_dir_restore
     movq  %rax, %r15
 
 .Lwdents:
@@ -648,6 +1164,17 @@ asff_walk_path:
     cmpb  $'.', (%rdi)        # skip hidden / . / ..
     je    .Lwentry
     pushq %rdi
+    cmpq  $0, eng_no_ignore(%rip)
+    jne   .Lwjoin
+    leaq  dir_build(%rip), %rsi
+    call  std_streq
+    testl %eax, %eax
+    jnz   .Lwskip_pop
+    jmp   .Lwjoin
+.Lwskip_pop:
+    popq  %rdi
+    jmp   .Lwentry
+.Lwjoin:
 
     # child = path + "/" + d_name
     movq  %rsp, %rdi
@@ -671,6 +1198,11 @@ asff_walk_path:
     movq  %r15, %rdi
     movq  $8192, %rsi
     syscall
+.Lwalk_dir_restore:
+    cmpq  $0, eng_no_ignore(%rip)
+    jne   .Lwalk_close
+    movq  1032(%rsp), %rdi
+    call  asff_ignore_restore
 .Lwalk_close:
     movq  $STD_SYS_CLOSE, %rax
     movq  %r14, %rdi
@@ -678,22 +1210,51 @@ asff_walk_path:
     jmp   .Lwalk_done
 
 .Lwalk_file:
+    # Filter by .gitignore (only when walked from a dir, depth > 0)
+    testq %r13, %r13
+    jz    3f
+    cmpq  $0, eng_no_ignore(%rip)
+    jne   3f
+    movq  %r12, %rdi
+    xorq  %rsi, %rsi
+    call  asff_ignore_match
+    testq %rax, %rax
+    jnz   .Lwalk_done
+3:
+    # Filter by --exclude <regex>
+    movq  eng_exclude_rx(%rip), %rdi
+    testq %rdi, %rdi
+    jz    4f
+    movq  %r12, %rsi
+    call  asff_regex_match
+    testl %eax, %eax
+    jnz   .Lwalk_done
+4:
+    # Filter by --match <regex>
+    movq  eng_match_rx(%rip), %rdi
+    testq %rdi, %rdi
+    jz    5f
+    movq  %r12, %rsi
+    call  asff_regex_match
+    testl %eax, %eax
+    jz    .Lwalk_done
+5:
     movq  %r12, %rdi
     call  asff_is_asm_file
     testl %eax, %eax
     jz    .Lwalk_done
     cmpq  $0, eng_mode(%rip)
-    jne   1f
+    jne   6f
     movq  %r12, %rdi
     movq  %rax, %rsi
     call  asff_check_file
     jmp   .Lwalk_done
-1:
+6:
     movq  %r12, %rdi
     call  asff_format_file
 
 .Lwalk_done:
-    addq  $1032, %rsp
+    addq  $1048, %rsp
     popq  %r15
     popq  %r14
     popq  %r13
@@ -701,7 +1262,70 @@ asff_walk_path:
     popq  %rbx
     ret
 
-# Find first positional arg after argv[1] (skipping --flags) -> rax = ptr or 0
+# Find value following flag rdi or rsi in argv[2..argc-1] -> rax = val_ptr or 0
+asff_find_flag_val:
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq  %rdi, %r12
+    movq  %rsi, %r13
+    movq  asff_g_argc(%rip), %r14
+    movq  asff_g_argv(%rip), %r15
+    movq  $2, %rcx
+1:
+    leaq  1(%rcx), %rax
+    cmpq  %r14, %rax
+    jge   2f
+    pushq %rcx
+    movq  (%r15,%rcx,8), %rdi
+    movq  %r12, %rsi
+    call  std_streq
+    popq  %rcx
+    testl %eax, %eax
+    jnz   3f
+    pushq %rcx
+    movq  (%r15,%rcx,8), %rdi
+    movq  %r13, %rsi
+    call  std_streq
+    popq  %rcx
+    testl %eax, %eax
+    jnz   3f
+    incq  %rcx
+    jmp   1b
+2:
+    xorq  %rax, %rax
+    jmp   4f
+3:
+    movq  8(%r15,%rcx,8), %rax
+4:
+    popq  %r15
+    popq  %r14
+    popq  %r13
+    popq  %r12
+    ret
+
+# Parse common flags (--no-ignore, --match/-m, --exclude/-e)
+asff_parse_common_flags:
+    call  asff_ignore_reset
+    movq  asff_g_argc(%rip), %rdi
+    movq  asff_g_argv(%rip), %rsi
+    leaq  str_flag_noign(%rip), %rdx
+    call  clasm_has_flag
+    movq  %rax, eng_no_ignore(%rip)
+
+    leaq  str_flag_match(%rip), %rdi
+    leaq  str_flag_m(%rip), %rsi
+    call  asff_find_flag_val
+    movq  %rax, eng_match_rx(%rip)
+
+    leaq  str_flag_excl(%rip), %rdi
+    leaq  str_flag_e(%rip), %rsi
+    call  asff_find_flag_val
+    movq  %rax, eng_exclude_rx(%rip)
+    ret
+
+# Find first positional arg after argv[1] (skipping --flags and flag values) -> rax = ptr or 0
 asff_find_target:
     movq  asff_g_argc(%rip), %rcx
     movq  asff_g_argv(%rip), %rdx
@@ -709,6 +1333,52 @@ asff_find_target:
 1:
     cmpq  %rcx, %r8
     jge   2f
+    movq  (%rdx,%r8,8), %rdi
+    # Skip value-taking flags (--match/-m/--exclude/-e) + their argument
+    pushq %rcx
+    pushq %rdx
+    pushq %r8
+    leaq  str_flag_match(%rip), %rsi
+    call  std_streq
+    popq  %r8
+    popq  %rdx
+    popq  %rcx
+    testl %eax, %eax
+    jnz   11f
+    movq  (%rdx,%r8,8), %rdi
+    pushq %rcx
+    pushq %rdx
+    pushq %r8
+    leaq  str_flag_m(%rip), %rsi
+    call  std_streq
+    popq  %r8
+    popq  %rdx
+    popq  %rcx
+    testl %eax, %eax
+    jnz   11f
+    movq  (%rdx,%r8,8), %rdi
+    pushq %rcx
+    pushq %rdx
+    pushq %r8
+    leaq  str_flag_excl(%rip), %rsi
+    call  std_streq
+    popq  %r8
+    popq  %rdx
+    popq  %rcx
+    testl %eax, %eax
+    jnz   11f
+    movq  (%rdx,%r8,8), %rdi
+    pushq %rcx
+    pushq %rdx
+    pushq %r8
+    leaq  str_flag_e(%rip), %rsi
+    call  std_streq
+    popq  %r8
+    popq  %rdx
+    popq  %rcx
+    testl %eax, %eax
+    jnz   11f
+
     movq  (%rdx,%r8,8), %rdi
     pushq %rcx
     pushq %rdx
@@ -721,6 +1391,9 @@ asff_find_target:
     jz    3f
     incq  %r8
     jmp   1b
+11:
+    addq  $2, %r8
+    jmp   1b
 2:
     xorq  %rax, %rax
     ret
@@ -728,7 +1401,7 @@ asff_find_target:
     movq  (%rdx,%r8,8), %rax
     ret
 
-# Shared helper: walk explicit CLI target or default src/ + include/
+# Shared helper: walk explicit CLI target or default `.`
 asff_walk_targets:
     call  asff_find_target
     testq %rax, %rax
@@ -737,10 +1410,7 @@ asff_walk_targets:
     xorq  %rsi, %rsi
     jmp   asff_walk_path
 1:
-    leaq  dir_src(%rip), %rdi
-    xorq  %rsi, %rsi
-    call  asff_walk_path
-    leaq  dir_inc(%rip), %rdi
+    leaq  dir_dot(%rip), %rdi
     xorq  %rsi, %rsi
     jmp   asff_walk_path
 
@@ -771,14 +1441,27 @@ asff_run_check:
     movq  $0, eng_no_asm(%rip)
     movq  $0, eng_files(%rip)
     movq  $0, eng_errors(%rip)
+    movq  $0, eng_skipped_dial(%rip)
     movq  asff_g_argc(%rip), %rdi
     movq  asff_g_argv(%rip), %rsi
     leaq  str_flag_noasm(%rip), %rdx
     call  clasm_has_flag
     movq  %rax, eng_no_asm(%rip)
+    call  asff_parse_common_flags
+    call  asff_diag_init_run
     call  asff_load_config
     call  asff_walk_targets
+    call  asff_diag_flush_summary
 
+    cmpq  $0, eng_skipped_dial(%rip)
+    jle   2f
+    leaq  str_note_dial_a(%rip), %rdi
+    call  std_print
+    movq  eng_skipped_dial(%rip), %rdi
+    call  asff_print_u64
+    leaq  str_note_dial_b(%rip), %rdi
+    call  std_print
+2:
     cmpq  $0, eng_errors(%rip)
     jne   3f
     leaq  msg_all_ok(%rip), %rdi
@@ -830,6 +1513,7 @@ asff_run_format:
 0:
     movq  $0, eng_files(%rip)
     movq  $0, eng_reformatted(%rip)
+    call  asff_parse_common_flags
     call  asff_walk_targets
 
     cmpq  $0, eng_reformatted(%rip)

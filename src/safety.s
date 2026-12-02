@@ -175,19 +175,32 @@ saf_global_cnt:  .space 8
 saf_line_buf:    .space 512
 saf_raw_line:    .space 512
 saf_rest_ptr:    .space 8
+.globl asff_saf_mnem
+asff_saf_mnem:
 saf_mnem:        .space 64
+.globl asff_saf_op1
+asff_saf_op1:
 saf_op1:         .space 192
+.globl asff_saf_op2
+asff_saf_op2:
 saf_op2:         .space 192
 saf_tok:         .space 128
 
 # Function state
+saf_p1_rodata:   .space 8
 saf_in_text:     .space 8
 saf_if_depth:    .space 8
 saf_macro_depth: .space 8
+.globl asff_saf_in_func
+asff_saf_in_func:
 saf_in_func:     .space 8
+.globl asff_saf_is_start
+asff_saf_is_start:
 saf_is_start:    .space 8
 saf_func_has_insn: .space 8
 saf_last_term:   .space 8
+.globl asff_saf_sp_delta
+asff_saf_sp_delta:
 saf_sp_delta:    .space 8
 saf_saved_mask:  .space 8
 saf_clob_warned: .space 8
@@ -207,16 +220,14 @@ saf_lineno:      .space 8
 .text
 
 # Helper: report error at current saf_path:saf_lineno with msg in %rdi
+.globl asff_saf_err
 asff_saf_err:
-    pushq %rdi
-    incq  asff_eng_errors(%rip)
-    movq  saf_path(%rip), %rdi
-    movq  saf_lineno(%rip), %rsi
-    call  asff_print_loc
-    popq  %rdi
-    jmp   std_print
+    movq  %rdi, %rsi
+    movq  saf_lineno(%rip), %rdi
+    jmp   asff_diag_emit
 
 # Helper: check if C-string %rdi contains substring %rsi -> eax = 1/0
+.globl asff_contains
 asff_contains:
     pushq %r12
     pushq %r13
@@ -718,6 +729,7 @@ asff_rcx_r11_mask:
     ret
 
 # Helper: parse immediate "$123" or "$0x10" from %rdi -> rax = value, rdx = 1 if valid else 0
+.globl asff_parse_imm
 asff_parse_imm:
     xorl  %edx, %edx
     xorl  %eax, %eax
@@ -1001,6 +1013,7 @@ asff_maybe_snapshot:
     leaq  saf_push_stack(%rip), %rsi
     movq  $128, %rdx
     call  std_memcpy
+    call  asff_mem_snapshot
 1:
     ret
 
@@ -1018,6 +1031,7 @@ asff_restore_snapshot:
     leaq  saf_snap_pstack(%rip), %rsi
     movq  $128, %rdx
     call  std_memcpy
+    call  asff_mem_restore
 1:
     ret
 
@@ -1041,8 +1055,9 @@ asff_safety_check_file:
 
     movq  $0, saf_label_cnt(%rip)
     movq  $0, saf_global_cnt(%rip)
+    call  asff_mem_reset_file
 
-    # ---- PASS 1: collect .L* local labels & .globl/.global symbols ----
+    # ---- PASS 1: collect .L* local labels, .globl/.global symbols, & section symbols/sizes ----
     movq  0(%rsp), %r14
     movq  8(%rsp), %r15
 .Lp1_loop:
@@ -1063,6 +1078,10 @@ asff_safety_check_file:
     cmpb  $0, saf_line_buf(%rip)
     je    .Lp1_next
 
+    # Pass cleaned line to memsafe Pass 1 (collects .rodata/.text/.data/.bss symbols & sizes)
+    leaq  saf_line_buf(%rip), %rdi
+    call  asff_mem_pass1_line
+
     # Check .globl / .global
     leaq  saf_line_buf(%rip), %rdi
     leaq  s_globl(%rip), %rsi
@@ -1073,7 +1092,7 @@ asff_safety_check_file:
     leaq  s_global(%rip), %rsi
     call  std_starts_with
     testl %eax, %eax
-    jz    .Lp1_chk_lbl
+    jz    .Lp1_chk_local_lbl
 .Lp1_globl:
     leaq  saf_line_buf(%rip), %rdi
     # skip directive token
@@ -1126,7 +1145,7 @@ asff_safety_check_file:
     incq  saf_global_cnt(%rip)
     jmp   .Lp1_next
 
-.Lp1_chk_lbl:
+.Lp1_chk_local_lbl:
     # Check if line starts with .L and contains ':'
     cmpb  $'.', saf_line_buf(%rip)
     jne   .Lp1_next
@@ -1380,6 +1399,7 @@ asff_safety_check_file:
     movq  $0, saf_sc_taint(%rip)
     movq  $0, saf_rdx_ready(%rip)
     movq  $0, saf_rax_ready(%rip)
+    call  asff_mem_reset_func
     leaq  saf_tok(%rip), %rdi
     leaq  s_start(%rip), %rsi
     call  std_streq
@@ -1402,10 +1422,12 @@ asff_safety_check_file:
     movq  $0, saf_rdx_ready(%rip)
     movq  $0, saf_rax_ready(%rip)
     movq  $0, saf_is_start(%rip)
+    call  asff_mem_reset_func
     jmp   .Lp2_after_label
 
 .Lp2_local_lbl:
     movq  $0, saf_sc_taint(%rip)
+    call  asff_mem_on_label
     cmpq  $0, saf_last_term(%rip)
     je    35f
     call  asff_restore_snapshot
@@ -1567,6 +1589,10 @@ asff_safety_check_file:
     jne   .Lp2_next_stmt
 
     movq  $1, saf_func_has_insn(%rip)
+
+    # Rust-grade Memory Safety checks (M001-M008)
+    movl  %r12d, %edi
+    call  asff_mem_check_insn
 
     # S008: Dangerous / privileged / 32-bit ABI instructions
     leaq  saf_mnem(%rip), %rdi
@@ -1851,6 +1877,8 @@ asff_safety_check_file:
 601:
     movq  $3, saf_sc_taint(%rip)
     movq  $0, saf_rax_ready(%rip)
+    movl  %r12d, %edi
+    call  asff_mem_on_syscall
     # Note: syscall could be sys_exit; treat as potential terminator only if exit, keep last_term=1 for S009 safety on exit blocks
     movq  $1, saf_last_term(%rip)
     jmp   .Lp2_next_stmt
@@ -1872,10 +1900,12 @@ asff_safety_check_file:
     movq  $0, saf_rdx_ready(%rip)
     movq  $0, saf_rax_ready(%rip)
     movq  $0, saf_last_term(%rip)
+    movl  %r12d, %edi
+    call  asff_mem_on_call
     jmp   .Lp2_next_stmt
 
 62:
-    # 3) ret / retq -> S003 (_start), S001 (sp_delta != 0), S002 (unrestored callee-saved)
+    # 3) ret / retq -> S003 (_start), S001 (sp_delta != 0), S002 (unrestored callee-saved), M001/M008
     leaq  saf_mnem(%rip), %rdi
     leaq  s_ret(%rip), %rsi
     call  std_streq
@@ -1888,6 +1918,8 @@ asff_safety_check_file:
     jz    63f
 621:
     movq  $1, saf_last_term(%rip)
+    movl  %r12d, %edi
+    call  asff_mem_on_ret
     testl %r12d, %r12d
     jnz   .Lp2_next_stmt
     cmpq  $0, saf_is_start(%rip)
@@ -1938,6 +1970,7 @@ asff_safety_check_file:
 641:
     movq  $0, saf_last_term(%rip)
     subq  $8, saf_sp_delta(%rip)
+    call  asff_mem_on_push
     leaq  saf_op1(%rip), %rdi
     call  asff_callee_bit
     testl %eax, %eax
@@ -1967,6 +2000,7 @@ asff_safety_check_file:
 651:
     movq  $0, saf_last_term(%rip)
     addq  $8, saf_sp_delta(%rip)
+    call  asff_mem_on_pop
     # Clear syscall taint / mark rax/rdx if popped into them
     leaq  saf_op1(%rip), %rdi
     call  asff_rcx_r11_mask
@@ -2029,6 +2063,8 @@ asff_safety_check_file:
     testl %edx, %edx
     jz    67f
     subq  %rax, saf_sp_delta(%rip)
+    movq  %rax, %rdi
+    call  asff_mem_on_sub_rsp
     movq  $0, saf_last_term(%rip)
     jmp   .Lp2_next_stmt
 662:
@@ -2053,6 +2089,8 @@ asff_safety_check_file:
     testl %edx, %edx
     jz    67f
     addq  %rax, saf_sp_delta(%rip)
+    movq  %rax, %rdi
+    call  asff_mem_on_add_rsp
     movq  $0, saf_last_term(%rip)
     jmp   .Lp2_next_stmt
 
@@ -2071,6 +2109,7 @@ asff_safety_check_file:
 671:
     movq  $0, saf_last_term(%rip)
     movq  $0, saf_sp_delta(%rip)
+    call  asff_mem_on_leave
     movq  saf_push_depth(%rip), %rdx
     testq %rdx, %rdx
     jz    .Lp2_next_stmt

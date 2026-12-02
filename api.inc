@@ -2,9 +2,34 @@
 .ifndef ASMR_API_INC
 .equ ASMR_API_INC, 1
 
-.extern asff_safety_check_file       # in: rdi, rsi, rdx, rcx | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
 .extern asff_print_loc               # in: rsi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_diag_emit               # in: rdi, rsi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
 .extern asff_run_check               # in: none | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
 .extern asff_run_format              # in: none | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_saf_err                 # in: rdi | clobber: rsi, rdi | ret: void
+.extern asff_contains                # in: rdi, rsi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_parse_imm               # in: rdi | clobber: rax, rcx, rdx, rdi | ret: rax
+.extern asff_safety_check_file       # in: rdi, rsi, rdx, rcx | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_mem_reset_file          # in: none | clobber: none | ret: void
+.extern asff_mem_pass1_line          # in: rdi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_mem_reset_func          # in: none | clobber: none | ret: void
+.extern asff_mem_on_label            # in: none | clobber: none | ret: void
+.extern asff_mem_snapshot            # in: none | clobber: rax, rdx, rsi, rdi | ret: rax
+.extern asff_mem_restore             # in: none | clobber: rax, rdx, rsi, rdi | ret: rax
+.extern asff_mem_on_push             # in: none | clobber: none | ret: void
+.extern asff_mem_on_pop              # in: none | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_mem_on_sub_rsp          # in: rdi | clobber: rcx, rdi | ret: void
+.extern asff_mem_on_add_rsp          # in: rdi | clobber: rax, rcx, rdx, rdi | ret: rax
+.extern asff_mem_on_leave            # in: none | clobber: rdi | ret: void
+.extern asff_mem_on_call             # in: rdi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_mem_on_ret              # in: rdi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_mem_on_syscall          # in: rdi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_mem_check_insn          # in: rdi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_ignore_reset            # in: none | clobber: none | ret: void
+.extern asff_ignore_save             # in: none | clobber: rax | ret: rax
+.extern asff_ignore_restore          # in: rdi | clobber: rax, rdi | ret: rax
+.extern asff_ignore_load_dir         # in: rdi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_ignore_match            # in: rdi, rsi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_regex_match             # in: rdi, rsi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
 
 .endif
