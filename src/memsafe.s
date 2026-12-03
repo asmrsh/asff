@@ -15,6 +15,7 @@
 
 .include "std/mem.inc"
 .include "std/io.inc"
+.include "include/scan_ops.inc"
 
 .section .rodata
 msg_m001: .asciz ": \033[31mM001\033[0m dangling stack pointer returned in `%rax` (use-after-return)\n"
@@ -455,9 +456,7 @@ asff_mem_parse_op:
     pushq %r13
     movq  %rdi, %r12
 
-    movq  $0, mem_op_valid(%rip)
-    movq  $0, mem_op_has_disp(%rip)
-    movq  $0, mem_op_disp(%rip)
+    clear_qwords mem_op_valid, mem_op_has_disp, mem_op_disp
     movq  $-1, mem_op_base(%rip)
     movq  $-1, mem_op_idx(%rip)
     movq  $0, mem_op_is_rip(%rip)
@@ -605,9 +604,7 @@ asff_mem_parse_op:
     jz    45f
     # Check %rip
     leaq  mem_op_tmp(%rip), %rdi
-    leaq  ms_rip(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test ms_rip
     jz    44f
     movq  $1, mem_op_is_rip(%rip)
     jmp   .Lmpo_done
@@ -751,29 +748,19 @@ asff_mem_access_width:
     jnz   10f
     # Read side of zero/sign-extending moves uses source width
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_movzb(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_movzb
     jnz   .Lmaw_1
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_movsb(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_movsb
     jnz   .Lmaw_1
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_movzw(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_movzw
     jnz   .Lmaw_2
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_movsw(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_movsw
     jnz   .Lmaw_2
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_movsl(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_movsl
     jnz   .Lmaw_4
 10:
     leaq  mem_move_widths(%rip), %rbx
@@ -1783,9 +1770,7 @@ asff_mem_local_byte_copy:
     # Match a store of the same width. Track plain %rsp destinations so a
     # later value read can still diagnose the copied uninitialized bytes.
     leaq  mem_copy_stmt+64(%rip), %rdi
-    leaq  asff_saf_op2(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test asff_saf_op2
     jnz   .Llocal_copy_store
 
     # A zero-extending load can also transport its original low bytes.
@@ -2209,45 +2194,35 @@ asff_mem_pass1_line:
     movq  %rdi, %r12
 
     # 1) Section switches
-    leaq  md_rodata(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_rodata
     jz    10f
     movq  $1, mem_p1_sec(%rip)
     movq  $-1, mem_p1_cur(%rip)
     jmp   .Lmp1_done
 10:
     movq  %r12, %rdi
-    leaq  md_text(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_text
     jz    11f
     movq  $0, mem_p1_sec(%rip)
     movq  $-1, mem_p1_cur(%rip)
     jmp   .Lmp1_done
 11:
     movq  %r12, %rdi
-    leaq  md_data(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_data
     jz    12f
     movq  $2, mem_p1_sec(%rip)
     movq  $-1, mem_p1_cur(%rip)
     jmp   .Lmp1_done
 12:
     movq  %r12, %rdi
-    leaq  md_bss(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_bss
     jz    13f
     movq  $3, mem_p1_sec(%rip)
     movq  $-1, mem_p1_cur(%rip)
     jmp   .Lmp1_done
 13:
     movq  %r12, %rdi
-    leaq  md_section(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_section
     jz    20f
     movq  $-1, mem_p1_cur(%rip)
     movq  %r12, %rdi
@@ -2392,39 +2367,25 @@ asff_mem_pass1_line:
 
     # Alignment / meta directives terminate current symbol size tracking
     movq  %r12, %rdi
-    leaq  md_balign(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_balign
     jnz   309f
     movq  %r12, %rdi
-    leaq  md_align(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_align
     jnz   309f
     movq  %r12, %rdi
-    leaq  md_p2align(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_p2align
     jnz   309f
     movq  %r12, %rdi
-    leaq  md_globl(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_globl
     jnz   309f
     movq  %r12, %rdi
-    leaq  md_global(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_global
     jnz   309f
     movq  %r12, %rdi
-    leaq  md_equ(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_equ
     jnz   309f
     movq  %r12, %rdi
-    leaq  md_set(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_set
     jz    31f
 309:
     movq  $-1, mem_p1_cur(%rip)
@@ -2456,19 +2417,13 @@ asff_mem_pass1_line:
 32:
     # .space / .skip / .zero N[,fill]
     movq  %r12, %rdi
-    leaq  md_space(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_space
     jnz   321f
     movq  %r12, %rdi
-    leaq  md_skip(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_skip
     jnz   321f
     movq  %r12, %rdi
-    leaq  md_zero(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_zero
     jz    33f
 321:
     # Find end of first arg (up to ',' or NUL), then trim trailing whitespace
@@ -2506,9 +2461,7 @@ asff_mem_pass1_line:
 33:
     # .quad -> 8 * count
     movq  %r12, %rdi
-    leaq  md_quad(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_quad
     jz    34f
     movq  %r13, %rdi
     call  asff_mem_count_items
@@ -2520,14 +2473,10 @@ asff_mem_pass1_line:
 34:
     # .long / .int -> 4 * count
     movq  %r12, %rdi
-    leaq  md_long(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_long
     jnz   341f
     movq  %r12, %rdi
-    leaq  md_int(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_int
     jz    35f
 341:
     movq  %r13, %rdi
@@ -2540,19 +2489,13 @@ asff_mem_pass1_line:
 35:
     # .word / .short / .value -> 2 * count
     movq  %r12, %rdi
-    leaq  md_word(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_word
     jnz   351f
     movq  %r12, %rdi
-    leaq  md_short(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_short
     jnz   351f
     movq  %r12, %rdi
-    leaq  md_value(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_value
     jz    36f
 351:
     movq  %r13, %rdi
@@ -2565,9 +2508,7 @@ asff_mem_pass1_line:
 36:
     # .byte -> 1 * count
     movq  %r12, %rdi
-    leaq  md_byte(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_byte
     jz    37f
     movq  %r13, %rdi
     call  asff_mem_count_items
@@ -2578,14 +2519,10 @@ asff_mem_pass1_line:
 37:
     # .asciz / .string -> len + 1
     movq  %r12, %rdi
-    leaq  md_asciz(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_asciz
     jnz   371f
     movq  %r12, %rdi
-    leaq  md_string(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_string
     jz    38f
 371:
     movq  %r13, %rdi
@@ -2600,9 +2537,7 @@ asff_mem_pass1_line:
 38:
     # .ascii -> len
     movq  %r12, %rdi
-    leaq  md_ascii(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix md_ascii
     jz    .Lmp1_done
     movq  %r13, %rdi
     call  asff_mem_str_bytes
@@ -2625,17 +2560,9 @@ asff_mem_pass1_line:
 
 .globl asff_mem_reset_func
 asff_mem_reset_func:
-    movq  $0, asff_mem_returns_void(%rip)
-    movq  $0, mem_stack_ptr_slots(%rip)
-    movq  $0, mem_redzone_written(%rip)
-    movq  $0, mem_redzone_clobbered(%rip)
-    movq  $0, mem_stack_ptr_mask(%rip)
-    movq  $0, mem_ro_ptr_mask(%rip)
-    movq  $0, mem_null_mask(%rip)
-    movq  $0, mem_freed_mask(%rip)
-    movq  $0, mem_unchecked_mask(%rip)
-    movq  $0, mem_ptr_mask(%rip)
-    movq  $0, mem_narrow_mask(%rip)
+    clear_qwords asff_mem_returns_void, mem_stack_ptr_slots, mem_redzone_written, mem_redzone_clobbered, mem_stack_ptr_mask
+    clear_qwords mem_ro_ptr_mask, mem_null_mask, mem_freed_mask, mem_unchecked_mask, mem_ptr_mask
+    clear_qwords mem_narrow_mask
     movq  $-1, mem_slot_init(%rip)
     movq  $0, mem_df_set(%rip)
     movq  $-1, mem_rdi_alias(%rip)
@@ -2644,33 +2571,23 @@ asff_mem_reset_func:
 
 .globl asff_mem_on_label
 asff_mem_on_label:
-    movq  $0, mem_stack_ptr_slots(%rip)
-    movq  $0, mem_redzone_written(%rip)
-    movq  $0, mem_redzone_clobbered(%rip)
+    clear_qwords mem_stack_ptr_slots, mem_redzone_written, mem_redzone_clobbered
     # Register facts from the preceding textual block need not hold here.
-    movq  $0, mem_stack_ptr_mask(%rip)
-    movq  $0, mem_ro_ptr_mask(%rip)
-    movq  $0, mem_null_mask(%rip)
-    movq  $0, mem_freed_mask(%rip)
-    movq  $0, mem_unchecked_mask(%rip)
-    movq  $0, mem_ptr_mask(%rip)
+    clear_qwords mem_stack_ptr_mask, mem_ro_ptr_mask, mem_null_mask, mem_freed_mask, mem_unchecked_mask
+    clear_qwords mem_ptr_mask
     movq  $-1, mem_rdi_alias(%rip)
     jmp   asff_mem_reset_imm_cap
 
 .globl asff_mem_on_push
 asff_mem_on_push:
-    movq  $0, mem_stack_ptr_slots(%rip)
-    movq  $0, mem_redzone_written(%rip)
-    movq  $0, mem_redzone_clobbered(%rip)
+    clear_qwords mem_stack_ptr_slots, mem_redzone_written, mem_redzone_clobbered
     shlq  $1, mem_slot_init(%rip)
     orq   $1, mem_slot_init(%rip)
     ret
 
 .globl asff_mem_on_pop
 asff_mem_on_pop:
-    movq  $0, mem_stack_ptr_slots(%rip)
-    movq  $0, mem_redzone_written(%rip)
-    movq  $0, mem_redzone_clobbered(%rip)
+    clear_qwords mem_stack_ptr_slots, mem_redzone_written, mem_redzone_clobbered
     movq  mem_slot_init(%rip), %rax
     shrq  $1, %rax
     movq  $1, %rdx
@@ -2689,9 +2606,7 @@ asff_mem_on_pop:
 # rdi = bytes subtracted from %rsp
 .globl asff_mem_on_sub_rsp
 asff_mem_on_sub_rsp:
-    movq  $0, mem_stack_ptr_slots(%rip)
-    movq  $0, mem_redzone_written(%rip)
-    movq  $0, mem_redzone_clobbered(%rip)
+    clear_qwords mem_stack_ptr_slots, mem_redzone_written, mem_redzone_clobbered
     shrq  $3, %rdi
     cmpq  $64, %rdi
     jl    1f
@@ -2705,9 +2620,7 @@ asff_mem_on_sub_rsp:
 # rdi = bytes added to %rsp
 .globl asff_mem_on_add_rsp
 asff_mem_on_add_rsp:
-    movq  $0, mem_stack_ptr_slots(%rip)
-    movq  $0, mem_redzone_written(%rip)
-    movq  $0, mem_redzone_clobbered(%rip)
+    clear_qwords mem_stack_ptr_slots, mem_redzone_written, mem_redzone_clobbered
     shrq  $3, %rdi
     cmpq  $64, %rdi
     jl    1f
@@ -2731,9 +2644,7 @@ asff_mem_on_add_rsp:
 
 .globl asff_mem_on_leave
 asff_mem_on_leave:
-    movq  $0, mem_stack_ptr_slots(%rip)
-    movq  $0, mem_redzone_written(%rip)
-    movq  $0, mem_redzone_clobbered(%rip)
+    clear_qwords mem_stack_ptr_slots, mem_redzone_written, mem_redzone_clobbered
     movq  $-1, mem_slot_init(%rip)
     movq  $0, mem_dyn_rsp(%rip)
     movl  $6, %edi
@@ -2951,17 +2862,13 @@ asff_mem_check_insn:
 
     # 1) std / cld (M008)
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_std(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test ms_std
     jz    10f
     movq  $1, mem_df_set(%rip)
     jmp   .Lmci_done
 10:
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_cld(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test ms_cld
     jz    20f
     movq  $0, mem_df_set(%rip)
     jmp   .Lmci_done
@@ -2971,46 +2878,30 @@ asff_mem_check_insn:
     cmpb  $'j', asff_saf_mnem(%rip)
     je    .Lmci_indirect
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_call(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_call
     jnz   .Lmci_indirect
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_ret(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_ret
     jnz   .Lmci_done
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_syscall(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test ms_syscall
     jnz   .Lmci_done
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_pop(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_pop
     jnz   .Lmci_done
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_leave(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_leave
     jnz   .Lmci_done
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_nop(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_nop
     jnz   .Lmci_done
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_ud2(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test ms_ud2
     jnz   .Lmci_done
 
     # push* -> only check memory read on op1 (e.g. pushq (%rax))
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_push(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_push
     jz    25f
     leaq  asff_saf_op1(%rip), %rdi
     call  asff_mem_parse_op
@@ -3022,24 +2913,16 @@ asff_mem_check_insn:
 25:
     # cqto/cqo/cdq/cltd -> clears %rdx (3) masks
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_cqto(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test ms_cqto
     jnz   251f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_cqo(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test ms_cqo
     jnz   251f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_cdq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test ms_cdq
     jnz   251f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_cltd(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test ms_cltd
     jz    30f
 251:
     movl  $3, %edi
@@ -3049,9 +2932,7 @@ asff_mem_check_insn:
 30:
     # 3) rep* string ops (rep stos*, rep movs*, rep lods*, rep scas*, rep cmps*)
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_rep(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_rep
     jz    40f
     movq  $0, mem_stack_ptr_slots(%rip)
     # Determine element size from last char of op1 (b=1, w=2, l=4, q=8)
@@ -3078,9 +2959,7 @@ asff_mem_check_insn:
 304:
     # Check rep stos* -> writes (%rdi)
     leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_stos(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_stos
     jz    310f
     testq $32, mem_stack_ptr_mask(%rip)
     jz    305f
@@ -3113,9 +2992,7 @@ asff_mem_check_insn:
 310:
     # Check rep movs* -> reads (%rsi), writes (%rdi)
     leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_movs(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_movs
     jz    320f
     testq $32, mem_stack_ptr_mask(%rip)
     jz    311f
@@ -3162,9 +3039,7 @@ asff_mem_check_insn:
 320:
     # rep scas* -> reads (%rdi); rep lods* -> reads (%rsi); rep cmps* -> reads both
     leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_scas(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_scas
     jz    321f
     movl  $5, %edi
     xorl  %esi, %esi
@@ -3175,9 +3050,7 @@ asff_mem_check_insn:
     jmp   .Lmci_done
 321:
     leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_lods(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_lods
     jz    322f
     movl  $4, %edi
     xorl  %esi, %esi
@@ -3188,9 +3061,7 @@ asff_mem_check_insn:
     jmp   .Lmci_done
 322:
     leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_cmps(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_cmps
     jz    .Lmci_done
     movl  $4, %edi
     xorl  %esi, %esi
@@ -3208,9 +3079,7 @@ asff_mem_check_insn:
 40:
     # 4) lea* — computes address, NEVER dereferences memory!
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_lea(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_lea
     jz    50f
 
     leaq  asff_saf_op2(%rip), %rdi
@@ -3372,9 +3241,7 @@ asff_mem_check_insn:
 50:
     # CMPXCHG conditionally updates the destination and accumulator.
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_cmpxchg(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_cmpxchg
     jz    .Lmci_compare
     leaq  asff_saf_op2(%rip), %rdi
     cmpb  $0, (%rdi)
@@ -3409,14 +3276,10 @@ asff_mem_check_insn:
 .Lmci_compare:
     # 5) cmp* / test* — read-only, and clears unchecked_mask if testing an unchecked reg
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_cmp(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_cmp
     jnz   51f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_test(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_test
     jz    60f
 51:
     leaq  asff_saf_op1(%rip), %rdi
@@ -3463,9 +3326,7 @@ asff_mem_check_insn:
     cmpb  $'$', asff_saf_op1(%rip)
     jne   .Lmci_two_operands
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_imul(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_imul
     jz    .Lmci_two_operands
     leaq  asff_saf_op2(%rip), %r15
     xorl  %ecx, %ecx
@@ -3514,19 +3375,13 @@ asff_mem_check_insn:
     # Determine if pure overwrite of op2 (mov* / cmov*) -> r14d = 1 if pure write
     xorl  %r14d, %r14d
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_mov(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_mov
     jnz   61f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_vmov(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_vmov
     jnz   61f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_cmov(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_cmov
     jz    62f
 61:
     movl  $1, %r14d
@@ -3538,9 +3393,7 @@ asff_mem_check_insn:
     movl  %r12d, %esi
     call  asff_mem_check_deref
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_xchg(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_xchg
     jz    63f
     movl  $1, %edi
     movl  %r12d, %esi
@@ -3587,9 +3440,7 @@ asff_mem_check_insn:
     movl  %r12d, %esi
     call  asff_mem_check_deref
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_xchg(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_xchg
     jz    .Lmci_done
     leaq  asff_saf_op1(%rip), %rdi
     call  asff_mem_reg_id
@@ -3618,9 +3469,7 @@ asff_mem_check_insn:
     cmpl  $6, %ebx
     jne   6401f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_mov(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_mov
     jz    6401f
     movq  $0, mem_dyn_rsp(%rip)
     jmp   640f
@@ -3629,14 +3478,10 @@ asff_mem_check_insn:
     cmpb  $'$', asff_saf_op1(%rip)
     jne   6402f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_sub(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_sub
     jnz   640f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_add(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_add
     jnz   640f
 6402:
     movq  $0, mem_stack_ptr_slots(%rip)
@@ -3647,14 +3492,10 @@ asff_mem_check_insn:
     cmpl  %r13d, %ebx
     jne   65f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_or(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_or
     jnz   641f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_and(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_and
     jz    65f
 641:
     movl  %r13d, %ecx
@@ -3670,14 +3511,10 @@ asff_mem_check_insn:
     cmpl  %r13d, %ebx
     jne   66f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_xor(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_xor
     jnz   651f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_sub(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_sub
     jz    66f
 651:
     movl  %r13d, %edi
@@ -3694,9 +3531,7 @@ asff_mem_check_insn:
 66:
     # Check mov* (not cmov*)
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_mov(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_mov
     jz    70f
 
     # 66a: mov $imm, %dst
@@ -3724,55 +3559,25 @@ asff_mem_check_insn:
     # Symbolic immediate into %rax: recognize common Linux syscall constants
     testl %r13d, %r13d
     jne   .Lmci_done
-    leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_munmap(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    scan_test_pair asff_contains, asff_saf_op1, ms_munmap
     jnz   6631f
-    leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_munmap_l(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    scan_test_pair asff_contains, asff_saf_op1, ms_munmap_l
     jnz   6631f
-    leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_mprotect(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    scan_test_pair asff_contains, asff_saf_op1, ms_mprotect
     jnz   6632f
-    leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_mprotect_l(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    scan_test_pair asff_contains, asff_saf_op1, ms_mprotect_l
     jnz   6632f
-    leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_mmap(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    scan_test_pair asff_contains, asff_saf_op1, ms_mmap
     jnz   6633f
-    leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_mmap_l(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    scan_test_pair asff_contains, asff_saf_op1, ms_mmap_l
     jnz   6633f
-    leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_sread(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    scan_test_pair asff_contains, asff_saf_op1, ms_sread
     jnz   6634f
-    leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_sread2(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    scan_test_pair asff_contains, asff_saf_op1, ms_sread2
     jnz   6634f
-    leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_swrite(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    scan_test_pair asff_contains, asff_saf_op1, ms_swrite
     jnz   6635f
-    leaq  asff_saf_op1(%rip), %rdi
-    leaq  ms_swrite2(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    scan_test_pair asff_contains, asff_saf_op1, ms_swrite2
     jz    .Lmci_done
 6635:
     movq  $1, mem_reg_imm(%rip)        # SYS_WRITE
@@ -3984,30 +3789,22 @@ asff_mem_check_insn:
     # Check add* / sub* on reg (preserves stack_ptr, ro_ptr, freed, ptr; clears null, unchecked, imm)
     xorl  %r15d, %r15d        # 1 = add, 2 = sub
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_add(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_add
     jz    701f
     movl  $1, %r15d
     jmp   71f
 701:
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_sub(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_sub
     jz    75f
     movl  $2, %r15d
 71:
     # M011: Check 32-bit addl/subl on a 64-bit pointer register!
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_addl(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test ms_addl
     jnz   710f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_subl(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test ms_subl
     jz    711f
 710:
     leaq  asff_saf_op2(%rip), %rdi
@@ -4077,9 +3874,7 @@ asff_mem_check_insn:
     testl %ebx, %ebx
     jl    .Lmci_done
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_xchg(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_xchg
     jz    .Lmci_done
     movl  %ebx, %edi
     call  asff_mem_clear_reg
@@ -4090,45 +3885,29 @@ asff_mem_check_insn:
     # Check inc/dec/neg/not/set
     xorl  %r14d, %r14d        # 1 = inc/dec, 2 = neg/not, 3 = set*
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_inc(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_inc
     jnz   81f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_dec(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_dec
     jnz   81f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_neg(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_neg
     jnz   82f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_not(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_not
     jnz   82f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_set(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_set
     jnz   83f
     # div/idiv/mul
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_div(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_div
     jnz   88f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_idiv(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_idiv
     jnz   88f
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_mul(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix ms_mul
     jz    .Lmci_done
 88:
     leaq  asff_saf_op1(%rip), %rdi

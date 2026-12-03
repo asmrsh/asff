@@ -8,6 +8,7 @@
 .include "clasm/args.inc"
 .include "clasm/ansi.inc"
 .include "toml/toml.inc"
+.include "include/scan_ops.inc"
 
 .section .rodata
 fn_toml:         .asciz "asmr.toml"
@@ -1105,16 +1106,10 @@ asff_check_file:
     # Allow _start when kind == "bin"
     cmpq  $0, eng_is_bin(%rip)
     je    73f
-    leaq  eng_sym_buf(%rip), %rdi
-    leaq  str_start(%rip), %rsi
-    call  std_streq
-    testl %eax, %eax
+    scan_test_pair std_streq, eng_sym_buf, str_start
     jnz   .Lnext_line
 73:
-    leaq  eng_sym_buf(%rip), %rdi
-    leaq  eng_prefix(%rip), %rsi
-    call  std_starts_with
-    testl %eax, %eax
+    scan_test_pair std_starts_with, eng_sym_buf, eng_prefix
     jnz   .Lnext_line
 
     # Report N001
@@ -1721,15 +1716,8 @@ asff_print_ok_files:
 # ============================================================================
 .globl asff_run_check
 asff_run_check:
-    movq  $0, eng_mode(%rip)
-    movq  $0, eng_fix(%rip)
-    movq  $0, eng_fixed_cnt(%rip)
-    movq  $0, eng_fixed_files(%rip)
-    movq  $0, eng_no_asm(%rip)
-    movq  $0, eng_files(%rip)
-    movq  $0, eng_errors(%rip)
-    movq  $0, eng_warnings(%rip)
-    movq  $0, eng_skipped_dial(%rip)
+    clear_qwords eng_mode, eng_fix, eng_fixed_cnt, eng_fixed_files, eng_no_asm
+    clear_qwords eng_files, eng_errors, eng_warnings, eng_skipped_dial
     movq  asff_g_argc(%rip), %rdi
     movq  asff_g_argv(%rip), %rsi
     leaq  str_flag_fix(%rip), %rdx

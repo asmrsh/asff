@@ -11,6 +11,7 @@
 
 .include "std/mem.inc"
 .include "std/io.inc"
+.include "include/scan_ops.inc"
 
 .section .rodata
 msg_p001: .asciz ": \033[33mP001\033[0m `mov $0, %reg` — use `xorl %r32, %r32` (shorter, 0-latency zero-idiom)\n"
@@ -488,57 +489,39 @@ asff_perf_flags_live:
     cmpb  $'.', perf_tmp_tok(%rip)
     jne   .Lfl_insn
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_cfi(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix p_cfi
     jnz   .Lfl_next
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_loc(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_loc
     jnz   .Lfl_next
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_p2align(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_p2align
     jnz   .Lfl_next
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_align(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_align
     jnz   .Lfl_next
     jmp   .Lfl_live
 
 .Lfl_insn:
     # Returns and ABI calls end the local flags lifetime.
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_ret(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix p_ret
     jnz   .Lfl_dead
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_jmp(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_jmp
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_call(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix p_call
     jnz   .Lfl_dead
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_syscall(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_syscall
     jnz   .Lfl_next   # Linux can restore the incoming user flags.
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_ud2(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_ud2
     jnz   .Lfl_dead
 
     # Flag consumers: conditional branches, cmov*, fcmov*, set*, adc*, adox*, sbb*, rcl*, rcr*, pushf*, lahf and conditional loops
@@ -546,87 +529,59 @@ asff_perf_flags_live:
     je    .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_cmov(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix p_cmov
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_fcmov(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix p_fcmov
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_set(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix p_set
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_adc(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix p_adc
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_adox(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix p_adox
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_sbb(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix p_sbb
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_rcl(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix p_rcl
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_rcr(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix p_rcr
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_pushf(%rip), %rsi
-    call  asff_scan_starts_with
-    testl %eax, %eax
+    scan_prefix p_pushf
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_lahf(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_lahf
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_loope(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_loope
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_loopne(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_loopne
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_loopz(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_loopz
     jnz   .Lfl_live
 
     leaq  perf_tmp_tok(%rip), %rdi
-    leaq  p_loopnz(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_loopnz
     jnz   .Lfl_live
 
     # Definite flag-clobbering ALU instructions -> flags dead!
@@ -819,14 +774,10 @@ asff_perf_check_insn:
 
     # ---- P001: movq/movl $0, %reg (when flags not live) ----
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_movq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_movq
     jnz   .Lp001_chk
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_movl(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_movl
     jz    .Lp002
 .Lp001_chk:
     leaq  asff_saf_op1(%rip), %rdi
@@ -852,18 +803,14 @@ asff_perf_check_insn:
     # ---- P003: redundant self-move `movq %r64, %r64` ----
 .Lp003:
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_movq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_movq
     jz    .Lpc_done
     leaq  asff_saf_op1(%rip), %rdi
     call  asff_perf_is_gpr64
     testl %eax, %eax
     jz    .Lpc_done
     leaq  asff_saf_op1(%rip), %rdi
-    leaq  asff_saf_op2(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test asff_saf_op2
     jz    .Lpc_done
     leaq  msg_p003(%rip), %rdi
     call  asff_saf_warn
@@ -872,24 +819,16 @@ asff_perf_check_insn:
     # ---- P002: cmp{q,l,w,b} $0, %reg ----
 .Lp002:
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_cmpq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_cmpq
     jnz   .Lp002_q
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_cmpl(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_cmpl
     jnz   .Lp002_l
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_cmpw(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_cmpw
     jnz   .Lp002_w
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_cmpb(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_cmpb
     jz    .Lp004
     # cmpb
     leaq  asff_saf_op1(%rip), %rdi
@@ -938,34 +877,22 @@ asff_perf_check_insn:
     # ---- P004: addq/subq/shlq/shrq/salq/sarq $0, %r64 (when flags not live) ----
 .Lp004:
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_addq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_addq
     jnz   .Lp004_chk
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_subq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_subq
     jnz   .Lp004_chk
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_shlq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_shlq
     jnz   .Lp004_chk
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_shrq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_shrq
     jnz   .Lp004_chk
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_salq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_salq
     jnz   .Lp004_chk
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_sarq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_sarq
     jz    .Lp005
 .Lp004_chk:
     leaq  asff_saf_op1(%rip), %rdi
@@ -990,14 +917,10 @@ asff_perf_check_insn:
     # ---- P005: imulq/imull $2^k, %reg (2-operand, when flags not live) ----
 .Lp005:
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_imulq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_imulq
     jnz   .Lp005_q
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_imull(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_imull
     jz    .Lp006
     # imull
     leaq  asff_saf_op2(%rip), %rdi
@@ -1035,82 +958,50 @@ asff_perf_check_insn:
     # ---- P006: slow legacy/microcoded instructions ----
 .Lp006:
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_loop(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_loop
     jnz   .Lp006_emit
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_loope(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_loope
     jnz   .Lp006_emit
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_loopne(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_loopne
     jnz   .Lp006_emit
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_loopz(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_loopz
     jnz   .Lp006_emit
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_loopnz(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_loopnz
     jnz   .Lp006_emit
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_enter(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_enter
     jnz   .Lp006_emit
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_jrcxz(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_jrcxz
     jnz   .Lp006_emit
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_jecxz(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_jecxz
     jnz   .Lp006_emit
 
     # xchg with memory operand (implicit LOCK prefix)
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_xchg(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_xchg
     jnz   .Lp006_xchg
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_xchgq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_xchgq
     jnz   .Lp006_xchg
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_xchgl(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_xchgl
     jnz   .Lp006_xchg
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_xchgw(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_xchgw
     jnz   .Lp006_xchg
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_xchgb(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_xchgb
     jz    .Lp007
 .Lp006_xchg:
-    leaq  asff_saf_op1(%rip), %rdi
-    leaq  p_lparen(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    scan_test_pair asff_contains, asff_saf_op1, p_lparen
     jnz   .Lp006_emit
-    leaq  asff_saf_op2(%rip), %rdi
-    leaq  p_lparen(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    scan_test_pair asff_contains, asff_saf_op2, p_lparen
     jz    .Lpc_done
 .Lp006_emit:
     leaq  msg_p006(%rip), %rdi
@@ -1120,9 +1011,7 @@ asff_perf_check_insn:
     # ---- P007: zero-offset `leaq (%r64), %r64` ----
 .Lp007:
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_leaq(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_leaq
     jz    .Lp008
     leaq  asff_saf_op1(%rip), %rdi
     leaq  perf_base_buf(%rip), %rsi
@@ -1140,9 +1029,7 @@ asff_perf_check_insn:
     # ---- P008: redundant `jmp` to immediately following label ----
 .Lp008:
     leaq  asff_saf_mnem(%rip), %rdi
-    leaq  p_jmp(%rip), %rsi
-    call  asff_scan_streq
-    testl %eax, %eax
+    scan_test p_jmp
     jz    .Lpc_done
     cmpb  $0, (%r14)
     jne   .Lpc_done
