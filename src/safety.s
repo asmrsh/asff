@@ -19,7 +19,7 @@
 
 .section .rodata
 msg_s001: .asciz ": \033[31mS001\033[0m unbalanced stack pointer at `ret` (push/pop or sub/add %rsp mismatch)\n"
-msg_s002_clob: .asciz ": \033[31mS002\033[0m callee-saved register modified without saving (`pushq`) in prologue\n"
+msg_s002_clob: .asciz ": \033[31mS002\033[0m callee-saved register modified without saving its incoming value\n"
 msg_s002_order: .asciz ": \033[31mS002\033[0m callee-saved register popped out of order (mismatched push/pop)\n"
 msg_s002_unrest: .asciz ": \033[31mS002\033[0m callee-saved register saved but not restored before `ret`\n"
 msg_s003: .asciz ": \033[31mS003\033[0m `_start` must exit via syscall, not `ret` (guaranteed SIGSEGV)\n"
@@ -29,8 +29,7 @@ msg_s006: .asciz ": \033[31mS006\033[0m `div`/`idiv` without zeroing or sign-ext
 msg_s007: .asciz ": \033[31mS007\033[0m W^X violation: section has both writable and executable flags\n"
 msg_s008: .asciz ": \033[31mS008\033[0m dangerous, privileged, or 32-bit ABI instruction in x86_64 user code\n"
 msg_s009: .asciz ": \033[31mS009\033[0m function falls through into next global symbol without `ret`/`jmp`/`syscall`\n"
-msg_s010_a: .asciz ": \033[31mS010\033[0m undefined local branch target `"
-msg_s010_b: .asciz "`\n"
+msg_s010: .asciz ": \033[31mS010\033[0m undefined local branch target (`.L*` label not defined in file)\n"
 msg_s011: .asciz ": \033[31mS011\033[0m `syscall` without initializing syscall number in `%rax`\n"
 msg_s012: .asciz ": \033[31mS012\033[0m unmatched conditional (`.if`/`.endif`) or macro (`.macro`/`.endm`) directive\n"
 
@@ -50,11 +49,24 @@ s_ifndef:   .asciz ".ifndef"
 s_endif:    .asciz ".endif"
 s_macro:    .asciz ".macro"
 s_endm:     .asciz ".endm"
+s_returns_void: .asciz "# asff: returns-void"
+s_cfi_start: .asciz ".cfi_startproc"
+s_cfi_end:  .asciz ".cfi_endproc"
+s_cfi_reg:  .asciz ".cfi_def_cfa_register"
+s_cfi_adj:  .asciz ".cfi_adjust_cfa_offset"
+s_cfi_off:  .asciz ".cfi_def_cfa_offset"
+s_eh_begin: .asciz ".Lcst_begin"
+s_eh_end:   .asciz ".Lcst_end"
+s_uleb128:  .asciz ".uleb128"
+s_byte:     .asciz ".byte"
+s_lock:     .asciz "lock"
+s_set:      .asciz "set"
 s_start:    .asciz "_start"
 
 s_ret:      .asciz "ret"
 s_retq:     .asciz "retq"
 s_jmp:      .asciz "jmp"
+s_jmpq:     .asciz "jmpq"
 s_ud2:      .asciz "ud2"
 s_call:     .asciz "call"
 s_callq:    .asciz "callq"
@@ -97,8 +109,17 @@ s_iret:     .asciz "iret"
 s_iretq:    .asciz "iretq"
 s_rsp:      .asciz "%rsp"
 s_rbp:      .asciz "%rbp"
+s_cpuid:    .asciz "cpuid"
+s_xchgq:    .asciz "xchgq"
+.align 8
+saf_cpuid_scratch:
+    .ascii "%rsi\0", "%rdi\0", "%r8\0\0", "%r9\0\0", "%r10\0", "%r11\0"
+s_movq:     .asciz "movq"
+s_prsp:     .asciz "(%rsp)"
+s_prbp:     .asciz "(%rbp)"
 s_xor:      .asciz "xor"
 s_lea:      .asciz "lea"
+s_leaq:     .asciz "leaq"
 s_mov:      .asciz "mov"
 s_cmp:      .asciz "cmp"
 s_test:     .asciz "test"
@@ -167,14 +188,36 @@ r_r11w: .asciz "%r11w"
 r_r11b: .asciz "%r11b"
 
 .section .bss
-saf_labels:      .space 24576   # 512 * 48 bytes
+# Each entry is two qwords: label hash and whether a later edge targets it.
+.equ SAF_LABEL_CAP, 131072
+.equ SAF_LABEL_STRIDE, 16
+saf_lbl_ht:      .space SAF_LABEL_CAP * SAF_LABEL_STRIDE
+saf_lbl_base:    .space 8
+saf_lbl_mask:    .space 8
 saf_label_cnt:   .space 8
-saf_globals:     .space 6144    # 128 * 48 bytes
+saf_lbl_overflow:.space 8
+saf_glb_ht:      .space 131072  # 16384 * 8B open-addressed FNV-1a hash table
 saf_global_cnt:  .space 8
+saf_bsnap_cnt:   .space 8
+# Per-function forward edges: hash, stack state, slot facts and push order.
+.equ SAF_EDGE_SIZE, 192
+.equ SAF_EDGE_LIMIT, 1024
+saf_bsnap_tbl:   .space SAF_EDGE_LIMIT * SAF_EDGE_SIZE
+.globl asff_saf_stack_unknown
+asff_saf_stack_unknown: .space 8
+saf_cfi_active:  .space 8
+saf_probe_cfi:    .space 8
+saf_eh_field:     .space 8
+saf_cpuid_reg:   .space 8
+saf_cpuid_line:  .space 8
 
 saf_line_buf:    .space 512
 saf_raw_line:    .space 512
 saf_rest_ptr:    .space 8
+.globl asff_saf_next_line
+asff_saf_next_line: .space 8   # End of current line, zero if another statement follows
+.globl asff_saf_file_end
+asff_saf_file_end: .space 8
 .globl asff_saf_mnem
 asff_saf_mnem:
 saf_mnem:        .space 64
@@ -204,17 +247,15 @@ asff_saf_sp_delta:
 saf_sp_delta:    .space 8
 saf_saved_mask:  .space 8
 saf_clob_warned: .space 8
-saf_push_stack:  .space 128     # 16 * 8 bytes
+saf_push_stack:  .space 128     # 16 *(stack offset << 8 | register bit)
 saf_push_depth:  .space 8
-saf_snap_valid:  .space 8
-saf_snap_sp:     .space 8
-saf_snap_saved:  .space 8
-saf_snap_pdepth: .space 8
-saf_snap_pstack: .space 128
 saf_sc_taint:    .space 8       # bit 0 = rcx, bit 1 = r11
+saf_sc_defined:  .space 8       # SETcc wrote %cl, %r11b or %ch
 saf_rdx_ready:   .space 8
 saf_rax_ready:   .space 8
 saf_path:        .space 8
+.globl asff_saf_lineno
+asff_saf_lineno:
 saf_lineno:      .space 8
 
 .text
@@ -225,6 +266,118 @@ asff_saf_err:
     movq  %rdi, %rsi
     movq  saf_lineno(%rip), %rdi
     jmp   asff_diag_emit
+
+# Report a warning at the current file and line.
+.globl asff_saf_warn
+asff_saf_warn:
+    movq  %rdi, %rsi
+    movq  saf_lineno(%rip), %rdi
+    jmp   asff_diag_warn
+
+# Set the return contract from the comment on the current .cfi_startproc.
+# rdi/rsi delimit the source line; the complete comment must match.
+asff_read_return_contract:
+    leaq  s_returns_void(%rip), %rcx
+.Lret_contract_find:
+    cmpq  %rsi, %rdi
+    jae   .Lret_contract_done
+    cmpb  $'#', (%rdi)
+    je    .Lret_contract_match
+    incq  %rdi
+    jmp   .Lret_contract_find
+.Lret_contract_match:
+    movzbl (%rcx), %eax
+    testl %eax, %eax
+    jz    .Lret_contract_tail
+    cmpq  %rsi, %rdi
+    jae   .Lret_contract_done
+    cmpb  %al, (%rdi)
+    jne   .Lret_contract_done
+    incq  %rcx
+    incq  %rdi
+    jmp   .Lret_contract_match
+.Lret_contract_tail:
+    cmpq  %rsi, %rdi
+    jae   .Lret_contract_void
+    movzbl (%rdi), %eax
+    incq  %rdi
+    cmpb  $' ', %al
+    je    .Lret_contract_tail
+    cmpb  $'\t', %al
+    je    .Lret_contract_tail
+    cmpb  $'\r', %al
+    je    .Lret_contract_tail
+    ret
+.Lret_contract_void:
+    movq  $1, asff_mem_returns_void(%rip)
+.Lret_contract_done:
+    ret
+
+# Compare C strings in 16-byte groups once the first byte matches. SSE2 is
+# baseline on x86-64. At a page boundary use the bytewise implementation.
+.globl asff_scan_streq
+asff_scan_streq:
+    xorl  %edx, %edx
+    movzbl (%rsi), %eax
+    jmp   .Lscan_compare_first
+
+.globl asff_scan_starts_with
+asff_scan_starts_with:
+    movl  $1, %edx
+    movzbl (%rsi), %eax
+    testl %eax, %eax
+    jz    .Lscan_compare_yes
+.Lscan_compare_first:
+    cmpb  %al, (%rdi)
+    jne   .Lscan_compare_no
+    testl %eax, %eax
+    jz    .Lscan_compare_yes
+    pxor  %xmm2, %xmm2
+.Lscan_compare_block:
+    movl  %edi, %eax
+    andl  $4095, %eax
+    cmpl  $4080, %eax
+    ja    .Lscan_compare_tail
+    movl  %esi, %eax
+    andl  $4095, %eax
+    cmpl  $4080, %eax
+    ja    .Lscan_compare_tail
+    movdqu (%rdi), %xmm0
+    movdqu (%rsi), %xmm1
+    pcmpeqb %xmm1, %xmm0
+    pcmpeqb %xmm2, %xmm1
+    pmovmskb %xmm0, %ecx
+    pmovmskb %xmm1, %eax
+    xorl  $65535, %ecx
+    movl  %eax, %r8d
+    orl   %ecx, %r8d
+    jnz   .Lscan_compare_stop
+    addq  $16, %rdi
+    addq  $16, %rsi
+    jmp   .Lscan_compare_block
+.Lscan_compare_stop:
+    bsfl  %r8d, %r8d
+    testl %edx, %edx
+    jnz   .Lscan_compare_prefix
+    bt    %r8d, %ecx
+    setnc %al
+    movzbl %al, %eax
+    ret
+.Lscan_compare_prefix:
+    bt    %r8d, %eax
+    setc  %al
+    movzbl %al, %eax
+    ret
+.Lscan_compare_tail:
+    testl %edx, %edx
+    jnz   std_starts_with
+    jmp   std_streq
+.Lscan_compare_yes:
+    movl  $1, %eax
+    ret
+.Lscan_compare_no:
+    xorl  %eax, %eax
+    ret
 
 # Helper: check if C-string %rdi contains substring %rsi -> eax = 1/0
 .globl asff_contains
@@ -238,7 +391,7 @@ asff_contains:
     je    2f
     movq  %r12, %rdi
     movq  %r13, %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   3f
     incq  %r12
@@ -373,62 +526,297 @@ asff_clean_line:
     popq  %rbx
     ret
 
-# Helper: check if symbol %rdi is in saf_globals -> eax = 1/0
-asff_is_global_sym:
-    pushq %rbx
-    pushq %r12
-    movq  %rdi, %r12
-    xorq  %rbx, %rbx
+# Helper: 64-bit FNV-1a hash of buffer (rdi=ptr, rsi=len) -> rax != 0
+asff_fnv1a_n:
+    movabsq $14695981039346656037, %rax
+    movabsq $1099511628211, %rcx
+    xorl  %edx, %edx
 1:
-    cmpq  saf_global_cnt(%rip), %rbx
-    jge   2f
-    imulq $48, %rbx, %rax
-    leaq  saf_globals(%rip), %rsi
-    addq  %rax, %rsi
-    movq  %r12, %rdi
-    call  std_streq
-    testl %eax, %eax
-    jnz   3f
-    incq  %rbx
+    cmpq  %rsi, %rdx
+    jae   2f
+    movzbl (%rdi,%rdx,1), %r8d
+    xorq  %r8, %rax
+    imulq %rcx, %rax
+    incq  %rdx
     jmp   1b
 2:
-    xorl  %eax, %eax
-    popq  %r12
-    popq  %rbx
-    ret
+    testq %rax, %rax
+    jnz   3f
+    movq  $1, %rax
 3:
-    movl  $1, %eax
-    popq  %r12
-    popq  %rbx
     ret
 
-# Helper: check if local label %rdi is in saf_labels -> eax = 1/0
-asff_has_local_label:
-    pushq %rbx
-    pushq %r12
-    movq  %rdi, %r12
-    xorq  %rbx, %rbx
+# Helper: 64-bit FNV-1a hash of NUL-terminated C-string (rdi) -> rax != 0
+asff_fnv1a_cstr:
+    movabsq $14695981039346656037, %rax
+    movabsq $1099511628211, %rcx
 1:
-    cmpq  saf_label_cnt(%rip), %rbx
-    jge   2f
-    imulq $48, %rbx, %rax
-    leaq  saf_labels(%rip), %rsi
-    addq  %rax, %rsi
-    movq  %r12, %rdi
-    call  std_streq
-    testl %eax, %eax
-    jnz   3f
-    incq  %rbx
+    movzbl (%rdi), %edx
+    testb %dl, %dl
+    jz    2f
+    xorq  %rdx, %rax
+    imulq %rcx, %rax
+    incq  %rdi
     jmp   1b
 2:
-    xorl  %eax, %eax
-    popq  %r12
-    popq  %rbx
-    ret
+    testq %rax, %rax
+    jnz   3f
+    movq  $1, %rax
 3:
+    ret
+
+# Helper: insert global symbol (rdi=ptr, rsi=len) into saf_glb_ht
+asff_glb_ht_insert:
+    cmpq  $12288, saf_global_cnt(%rip)
+    jae   .Lghi_done
+    call  asff_fnv1a_n
+    movq  %rax, %rcx
+    andq  $0x3fff, %rcx
+    leaq  saf_glb_ht(%rip), %r8
+.Lghi_probe:
+    movq  (%r8,%rcx,8), %rdx
+    testq %rdx, %rdx
+    jz    .Lghi_store
+    cmpq  %rax, %rdx
+    je    .Lghi_done
+    incq  %rcx
+    andq  $0x3fff, %rcx
+    jmp   .Lghi_probe
+.Lghi_store:
+    movq  %rax, (%r8,%rcx,8)
+    incq  saf_global_cnt(%rip)
+.Lghi_done:
+    ret
+
+# Helper: check if symbol %rdi is in saf_glb_ht -> eax = 1/0
+asff_is_global_sym:
+    call  asff_fnv1a_cstr
+    movq  %rax, %rcx
+    andq  $0x3fff, %rcx
+    leaq  saf_glb_ht(%rip), %r8
+.Ligs_probe:
+    movq  (%r8,%rcx,8), %rdx
+    testq %rdx, %rdx
+    jz    .Ligs_no
+    cmpq  %rax, %rdx
+    je    .Ligs_yes
+    incq  %rcx
+    andq  $0x3fff, %rcx
+    jmp   .Ligs_probe
+.Ligs_yes:
     movl  $1, %eax
+    ret
+.Ligs_no:
+    xorl  %eax, %eax
+    ret
+
+# Find hash %rax in the current table, or its empty slot. Result is %rcx.
+asff_lbl_slot:
+    movq  saf_lbl_base(%rip), %r8
+    movq  saf_lbl_mask(%rip), %r10
+    movq  %rax, %rdx
+.Llbl_probe:
+    andq  %r10, %rdx
+    movq  %rdx, %rcx
+    shlq  $4, %rcx
+    addq  %r8, %rcx
+    cmpq  $0, (%rcx)
+    je    .Llbl_found
+    cmpq  %rax, (%rcx)
+    je    .Llbl_found
+    incq  %rdx
+    jmp   .Llbl_probe
+.Llbl_found:
+    ret
+
+# Grow at 75% occupancy and rehash the live entries with their edge flags.
+asff_lbl_grow:
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq  saf_lbl_base(%rip), %r12
+    movq  saf_lbl_mask(%rip), %r13
+    incq  %r13
+    shlq  $4, %r13
+    leaq  (%r13,%r13), %rdi
+    call  std_alloc
+    testq %rax, %rax
+    jz    .Llbl_alloc_failed
+    movq  %rax, saf_lbl_base(%rip)
+    movq  saf_lbl_mask(%rip), %rax
+    leaq  1(%rax,%rax), %rax
+    movq  %rax, saf_lbl_mask(%rip)
+    movq  %r12, %r14
+    leaq  (%r12,%r13), %r15
+.Llbl_rehash:
+    movq  (%r14), %rax
+    testq %rax, %rax
+    jz    .Llbl_rehash_next
+    call  asff_lbl_slot
+    movq  %rax, (%rcx)
+    movq  8(%r14), %rax
+    movq  %rax, 8(%rcx)
+.Llbl_rehash_next:
+    addq  $SAF_LABEL_STRIDE, %r14
+    cmpq  %r15, %r14
+    jb    .Llbl_rehash
+    cmpq  $(SAF_LABEL_CAP * SAF_LABEL_STRIDE), %r13
+    je    .Llbl_grow_done
+    movq  $STD_SYS_MUNMAP, %rax
+    movq  %r12, %rdi
+    movq  %r13, %rsi
+    syscall
+    jmp   .Llbl_grow_done
+.Llbl_alloc_failed:
+    movq  $1, saf_lbl_overflow(%rip)
+.Llbl_grow_done:
+    popq  %r15
+    popq  %r14
+    popq  %r13
     popq  %r12
-    popq  %rbx
+    ret
+
+# Insert a local label (rdi=ptr, rsi=len).
+asff_lbl_ht_insert:
+    cmpq  $0, saf_lbl_overflow(%rip)
+    jne   .Llbl_insert_done
+    call  asff_fnv1a_n
+    movq  saf_lbl_mask(%rip), %rdx
+    incq  %rdx
+    shrq  $2, %rdx
+    leaq  (%rdx,%rdx,2), %rdx
+    cmpq  %rdx, saf_label_cnt(%rip)
+    jb    .Llbl_insert_slot
+    pushq %rax
+    call  asff_lbl_grow
+    popq  %rax
+    cmpq  $0, saf_lbl_overflow(%rip)
+    jne   .Llbl_insert_done
+.Llbl_insert_slot:
+    call  asff_lbl_slot
+    cmpq  $0, (%rcx)
+    jne   .Llbl_insert_done
+    movq  %rax, (%rcx)
+    incq  saf_label_cnt(%rip)
+.Llbl_insert_done:
+    ret
+
+# eax = label found or table incomplete, rcx = matched entry (zero if absent).
+asff_has_local_label:
+    call  asff_fnv1a_cstr
+    call  asff_lbl_slot
+    cmpq  $0, (%rcx)
+    je    .Lhll_missing
+    movl  $1, %eax
+    ret
+.Lhll_missing:
+    xorl  %ecx, %ecx
+    movl  saf_lbl_overflow(%rip), %eax
+    ret
+
+# Mark a later branch or a compiler jump-table reference to a known .L label.
+asff_mark_backward_edge:
+    leaq  saf_line_buf(%rip), %rdi
+    movzbl (%rdi), %r9d
+asff_mark_edge_operand:
+1:
+    movzbl (%rdi), %eax
+    testl %eax, %eax
+    jz    4f
+    cmpb  $' ', %al
+    je    2f
+    cmpb  $'\t', %al
+    je    2f
+    incq  %rdi
+    jmp   1b
+2:
+    incq  %rdi
+    cmpb  $' ', (%rdi)
+    je    2b
+    cmpb  $'\t', (%rdi)
+    je    2b
+    cmpw  $0x4c2e, (%rdi)     # ".L"
+    jne   4f
+    movq  %rdi, %rsi
+3:
+    movzbl (%rsi), %eax
+    testl %eax, %eax
+    jz    31f
+    cmpb  $' ', %al
+    je    31f
+    cmpb  $'\t', %al
+    je    31f
+    cmpb  $';', %al
+    je    31f
+    cmpb  $'e', %r9b
+    jne   .Ledge_match_table
+    cmpl  $0x664c2e2d, (%rsi) # "-.Lf" in .uleb128 .Ltmp...-.Lfunc_begin...
+    je    33f
+.Ledge_match_table:
+    cmpl  $0x4a4c2e2d, (%rsi) # "-.LJ" in .long .LBB...-.LJTI...
+    jne   32f
+    cmpw  $0x4954, 4(%rsi)    # "TI"
+    je    33f
+32:
+    incq  %rsi
+    jmp   3b
+31:
+    cmpb  $'j', %r9b
+    jne   4f
+33:
+    movb  $0, (%rsi)
+    call  asff_has_local_label
+    testq %rcx, %rcx
+    jz    4f
+    movq  $1, 8(%rcx)
+4:
+    ret
+
+# LLVM LSDA call-site entries are start, length, landing pad and action.
+# Mark the third field only: call sites and range boundaries fall through.
+asff_mark_eh_edge:
+    cmpl  $0x73634c2e, saf_line_buf(%rip) # ".Lcs"
+    jne   .Leh_field
+    leaq  saf_line_buf(%rip), %rdi
+    leaq  s_eh_begin(%rip), %rsi
+    call  asff_scan_starts_with
+    testl %eax, %eax
+    jz    .Leh_end
+    movq  $0, saf_eh_field(%rip)
+    ret
+.Leh_end:
+    leaq  saf_line_buf(%rip), %rdi
+    leaq  s_eh_end(%rip), %rsi
+    call  asff_scan_starts_with
+    testl %eax, %eax
+    jz    .Leh_done
+    movq  $-1, saf_eh_field(%rip)
+    ret
+.Leh_field:
+    cmpq  $0, saf_eh_field(%rip)
+    jl    .Leh_done
+    leaq  saf_line_buf(%rip), %rdi
+    leaq  s_uleb128(%rip), %rsi
+    call  asff_scan_starts_with
+    testl %eax, %eax
+    jnz   .Leh_uleb
+    leaq  saf_line_buf(%rip), %rdi
+    leaq  s_byte(%rip), %rsi
+    call  asff_scan_starts_with
+    testl %eax, %eax
+    jz    .Leh_done
+    jmp   .Leh_advance
+.Leh_uleb:
+    cmpq  $2, saf_eh_field(%rip)
+    jne   .Leh_advance
+    leaq  saf_line_buf(%rip), %rdi
+    movl  $'e', %r9d
+    call  asff_mark_edge_operand
+.Leh_advance:
+    incq  saf_eh_field(%rip)
+    andq  $3, saf_eh_field(%rip)
+.Leh_done:
     ret
 
 # Helper: map register string %rdi to callee-saved bitmask (1=rbx,2=rbp,4=r12,8=r13,16=r14,32=r15) or 0
@@ -440,137 +828,137 @@ asff_callee_bit:
 
     # rbx family
     leaq  r_rbx(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_rbx
     movq  %r12, %rdi
     leaq  r_ebx(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_rbx
     movq  %r12, %rdi
     leaq  r_bx(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_rbx
     movq  %r12, %rdi
     leaq  r_bl(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_rbx
     movq  %r12, %rdi
     leaq  r_bh(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_rbx
 
     # rbp family
     movq  %r12, %rdi
     leaq  r_rbp(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_rbp
     movq  %r12, %rdi
     leaq  r_ebp(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_rbp
     movq  %r12, %rdi
     leaq  r_bp(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_rbp
     movq  %r12, %rdi
     leaq  r_bpl(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_rbp
 
     # r12 family
     movq  %r12, %rdi
     leaq  r_r12(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r12
     movq  %r12, %rdi
     leaq  r_r12d(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r12
     movq  %r12, %rdi
     leaq  r_r12w(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r12
     movq  %r12, %rdi
     leaq  r_r12b(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r12
 
     # r13 family
     movq  %r12, %rdi
     leaq  r_r13(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r13
     movq  %r12, %rdi
     leaq  r_r13d(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r13
     movq  %r12, %rdi
     leaq  r_r13w(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r13
     movq  %r12, %rdi
     leaq  r_r13b(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r13
 
     # r14 family
     movq  %r12, %rdi
     leaq  r_r14(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r14
     movq  %r12, %rdi
     leaq  r_r14d(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r14
     movq  %r12, %rdi
     leaq  r_r14w(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r14
     movq  %r12, %rdi
     leaq  r_r14b(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r14
 
     # r15 family
     movq  %r12, %rdi
     leaq  r_r15(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r15
     movq  %r12, %rdi
     leaq  r_r15d(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r15
     movq  %r12, %rdi
     leaq  r_r15w(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r15
     movq  %r12, %rdi
     leaq  r_r15b(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lcb_r15
 
@@ -610,27 +998,27 @@ asff_is_rax_reg:
     cmpb  $'%', (%r12)
     jne   2f
     leaq  r_rax(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_eax(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_ax(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_al(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_ah(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   1f
 2:
@@ -649,27 +1037,27 @@ asff_is_rdx_reg:
     cmpb  $'%', (%r12)
     jne   2f
     leaq  r_rdx(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_edx(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_dx(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_dl(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   1f
     movq  %r12, %rdi
     leaq  r_dh(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   1f
 2:
@@ -728,6 +1116,34 @@ asff_rcx_r11_mask:
     popq  %r12
     ret
 
+# Exact byte-register replacements after a syscall. Wider reads remain tainted.
+asff_sc_byte_bit:
+    xorl  %eax, %eax
+    cmpl  $0x006c6325, (%rdi)  # %cl
+    jne   .Lsc_byte_high
+    movl  $1, %eax
+    ret
+.Lsc_byte_high:
+    cmpl  $0x00686325, (%rdi)  # %ch
+    jne   .Lsc_byte_r11
+    movl  $4, %eax
+    ret
+.Lsc_byte_r11:
+    cmpl  $0x31317225, (%rdi)  # %r11b
+    jne   .Lsc_byte_done
+    cmpw  $'b', 4(%rdi)
+    jne   .Lsc_byte_done
+    movl  $2, %eax
+.Lsc_byte_done:
+    ret
+
+asff_sc_read_mask:
+    call  asff_sc_byte_bit
+    testq %rax, saf_sc_defined(%rip)
+    jz    asff_rcx_r11_mask
+    xorl  %eax, %eax
+    ret
+
 # Helper: parse immediate "$123" or "$0x10" from %rdi -> rax = value, rdx = 1 if valid else 0
 .globl asff_parse_imm
 asff_parse_imm:
@@ -736,6 +1152,7 @@ asff_parse_imm:
     cmpb  $'$', (%rdi)
     jne   .Lpi_fail
     incq  %rdi
+.Lpi_unsigned:
     # Check 0x hex
     cmpb  $'0', (%rdi)
     jne   .Lpi_dec
@@ -865,11 +1282,19 @@ asff_is_bare_number:
 
 # Helper: split saf_line_buf into saf_mnem, saf_op1, saf_op2
 asff_split_insn:
-    leaq  saf_line_buf(%rip), %rsi
-    leaq  saf_mnem(%rip), %rdi
+    leaq  saf_line_buf(%rip), %rdi
+    leaq  saf_mnem(%rip), %rsi
+    jmp   asff_saf_split_stmt
+
+# rdi = statement, rsi = output (64-byte mnemonic and two 192-byte operands).
+.globl asff_saf_split_stmt
+asff_saf_split_stmt:
+    movq  %rsi, %r8
+    movq  %rdi, %rsi
+    movq  %r8, %rdi
     xorq  %rcx, %rcx
-    movb  $0, saf_op1(%rip)
-    movb  $0, saf_op2(%rip)
+    movb  $0, 64(%r8)
+    movb  $0, 256(%r8)
 1:
     movzbl (%rsi), %eax
     testl %eax, %eax
@@ -910,7 +1335,7 @@ asff_split_insn:
     jz    .Lsi_done
 
     # Read op1 until top-level ',' or NUL (tracking paren depth)
-    leaq  saf_op1(%rip), %rdi
+    leaq  64(%r8), %rdi
     xorq  %rcx, %rcx
     xorl  %edx, %edx         # paren depth
 3:
@@ -969,7 +1394,7 @@ asff_split_insn:
 42:
     testl %eax, %eax
     jz    .Lsi_done
-    leaq  saf_op2(%rip), %rdi
+    leaq  256(%r8), %rdi
     xorq  %rcx, %rcx
 43:
     movzbl (%rsi), %eax
@@ -998,41 +1423,237 @@ asff_split_insn:
 .Lsi_done:
     ret
 
-# Snapshot prologue stack state before first branch in function
-asff_maybe_snapshot:
-    cmpq  $0, saf_snap_valid(%rip)
-    jne   1f
-    movq  $1, saf_snap_valid(%rip)
-    movq  saf_sp_delta(%rip), %rax
-    movq  %rax, saf_snap_sp(%rip)
-    movq  saf_saved_mask(%rip), %rax
-    movq  %rax, saf_snap_saved(%rip)
-    movq  saf_push_depth(%rip), %rax
-    movq  %rax, saf_snap_pdepth(%rip)
-    leaq  saf_snap_pstack(%rip), %rdi
-    leaq  saf_push_stack(%rip), %rsi
-    movq  $128, %rdx
-    call  std_memcpy
-    call  asff_mem_snapshot
-1:
+# Find the pending edges for the next definition of a label.
+# rdi = label; rax = snapshot or zero, rdx = hash
+asff_find_edge:
+    call  asff_fnv1a_cstr
+asff_find_hashed_edge:
+    movq  %rax, %rdx
+    movq  saf_bsnap_cnt(%rip), %rcx
+    leaq  saf_bsnap_tbl(%rip), %rax
+.Ledge_search:
+    testq %rcx, %rcx
+    jz    .Ledge_missing
+    cmpq  %rdx, 0(%rax)
+    je    .Ledge_found
+    addq  $SAF_EDGE_SIZE, %rax
+    decq  %rcx
+    jmp   .Ledge_search
+.Ledge_missing:
+    xorl  %eax, %eax
+.Ledge_found:
     ret
 
-# Restore prologue snapshot on label after ret/jmp
-asff_restore_snapshot:
-    cmpq  $0, saf_snap_valid(%rip)
-    je    1f
-    movq  saf_snap_sp(%rip), %rax
-    movq  %rax, saf_sp_delta(%rip)
-    movq  saf_snap_saved(%rip), %rax
-    movq  %rax, saf_saved_mask(%rip)
-    movq  saf_snap_pdepth(%rip), %rax
-    movq  %rax, saf_push_depth(%rip)
-    leaq  saf_push_stack(%rip), %rdi
-    leaq  saf_snap_pstack(%rip), %rsi
+# rdi = target label; record stack facts for its forward entry.
+asff_record_branch_snap:
+    cmpb  $0, (%rdi)
+    je    .Ledge_return
+    cmpb  $'*', (%rdi)
+    je    .Ledge_return
+    movzbl (%rdi), %eax
+    subl  $'0', %eax
+    cmpl  $9, %eax
+    ja    .Ledge_named
+    # `12f` targets the next `12:`. Consuming the entry at that definition
+    # lets the same numeric label be reused later without aliasing its state.
+    xorl  %esi, %esi
+.Ledge_numeric_digit:
+    movzbl (%rdi,%rsi,1), %eax
+    subl  $'0', %eax
+    cmpl  $9, %eax
+    ja    .Ledge_numeric_end
+    incq  %rsi
+    jmp   .Ledge_numeric_digit
+.Ledge_numeric_end:
+    cmpw  $'f', (%rdi,%rsi,1)
+    jne   .Ledge_return
+    call  asff_fnv1a_n
+    call  asff_find_hashed_edge
+    jmp   .Ledge_found_target
+.Ledge_named:
+    call  asff_find_edge
+.Ledge_found_target:
+    testq %rax, %rax
+    jnz   .Ledge_merge
+    movq  saf_bsnap_cnt(%rip), %rcx
+    cmpq  $SAF_EDGE_LIMIT, %rcx
+    jae   .Ledge_return
+    imulq $SAF_EDGE_SIZE, %rcx, %rcx
+    leaq  saf_bsnap_tbl(%rip), %rax
+    addq  %rcx, %rax
+    incq  saf_bsnap_cnt(%rip)
+    movq  %rdx, 0(%rax)
+    movq  saf_sp_delta(%rip), %rdx
+    movq  %rdx, 8(%rax)
+    movq  saf_saved_mask(%rip), %rdx
+    movq  %rdx, 16(%rax)
+    movq  saf_push_depth(%rip), %rdx
+    movq  %rdx, 24(%rax)
+    movq  asff_mem_slot_init(%rip), %rdx
+    movq  %rdx, 32(%rax)
+    movq  asff_saf_stack_unknown(%rip), %rdx
+    orq   asff_mem_dyn_rsp(%rip), %rdx
+    movq  %rdx, 40(%rax)
+    movq  asff_mem_narrow_mask(%rip), %rdx
+    movq  %rdx, 176(%rax)
+    leaq  48(%rax), %rdi
+    leaq  saf_push_stack(%rip), %rsi
     movq  $128, %rdx
-    call  std_memcpy
-    call  asff_mem_restore
-1:
+    jmp   std_memcpy
+.Ledge_merge:
+    movq  asff_mem_narrow_mask(%rip), %rdx
+    andq  %rdx, 176(%rax)
+    # Keep definite facts only. A slot is uninitialized if every incoming
+    # state proves it. Conflicting frame shapes cannot justify a stack error.
+    movq  asff_mem_slot_init(%rip), %rdx
+    orq   %rdx, 32(%rax)
+    movq  asff_saf_stack_unknown(%rip), %rdx
+    orq   asff_mem_dyn_rsp(%rip), %rdx
+    orq   %rdx, 40(%rax)
+    movq  saf_sp_delta(%rip), %rdx
+    cmpq  %rdx, 8(%rax)
+    jne   .Ledge_conflict
+    movq  saf_push_depth(%rip), %rdx
+    cmpq  %rdx, 24(%rax)
+    jne   .Ledge_conflict
+    movq  saf_saved_mask(%rip), %rdx
+    cmpq  %rdx, 16(%rax)
+    jne   .Ledge_conflict
+    call  asff_compare_push_order
+    jne   .Ledge_conflict
+.Ledge_return:
+    ret
+.Ledge_conflict:
+    movq  $1, 40(%rax)
+    ret
+
+# rdi = label; use its direct edge after a terminator, or merge fallthrough.
+asff_restore_label_snap:
+    call  asff_find_edge
+    testq %rax, %rax
+    jz    .Llabel_without_edge
+    movq  $0, 0(%rax)
+    cmpq  $0, saf_last_term(%rip)
+    je    .Llabel_merge
+    movq  8(%rax), %rdx
+    movq  %rdx, saf_sp_delta(%rip)
+    movq  16(%rax), %rdx
+    movq  %rdx, saf_saved_mask(%rip)
+    movq  24(%rax), %rdx
+    movq  %rdx, saf_push_depth(%rip)
+    movq  32(%rax), %rdx
+    movq  %rdx, asff_mem_slot_init(%rip)
+    movq  40(%rax), %rdx
+    movq  %rdx, asff_saf_stack_unknown(%rip)
+    movq  $0, asff_mem_dyn_rsp(%rip)
+    movq  176(%rax), %rdx
+    movq  %rdx, asff_mem_narrow_mask(%rip)
+    leaq  saf_push_stack(%rip), %rdi
+    leaq  48(%rax), %rsi
+    movq  $128, %rdx
+    jmp   std_memcpy
+.Llabel_merge:
+    movq  176(%rax), %rdx
+    andq  %rdx, asff_mem_narrow_mask(%rip)
+    movq  32(%rax), %rdx
+    orq   %rdx, asff_mem_slot_init(%rip)
+    movq  40(%rax), %rdx
+    orq   %rdx, asff_saf_stack_unknown(%rip)
+    movq  8(%rax), %rdx
+    cmpq  %rdx, saf_sp_delta(%rip)
+    jne   .Llabel_conflict
+    movq  24(%rax), %rdx
+    cmpq  %rdx, saf_push_depth(%rip)
+    jne   .Llabel_conflict
+    movq  16(%rax), %rdx
+    cmpq  %rdx, saf_saved_mask(%rip)
+    jne   .Llabel_conflict
+    call  asff_compare_push_order
+    jne   .Llabel_conflict
+    ret
+.Llabel_without_edge:
+    cmpq  $0, saf_last_term(%rip)
+    je    .Llabel_return
+    movq  $0, asff_mem_narrow_mask(%rip)
+    # A block placed after a jump can be reached by a later backward edge,
+    # an indirect jump or an exception edge. Its entry is unresolved.
+    cmpq  $0, saf_cfi_active(%rip)
+    je    .Llabel_return
+    movq  $-1, asff_mem_slot_init(%rip)
+.Llabel_conflict:
+    movq  $1, asff_saf_stack_unknown(%rip)
+.Llabel_return:
+    ret
+
+# Compare the recorded push order with the active stack. %rax is the edge.
+asff_compare_push_order:
+    leaq  48(%rax), %rsi
+    leaq  saf_push_stack(%rip), %rdi
+    movq  saf_push_depth(%rip), %rcx
+    testq %rcx, %rcx
+    repe cmpsq
+    ret
+
+# A full-width copy of %rbx to a scratch register outside cpuid's outputs
+# can preserve it for the immediately following cpuid / xchgq pair.
+asff_cpuid_save:
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_movq(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Lcpuid_done
+    leaq  saf_op1(%rip), %rdi
+    leaq  r_rbx(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Lcpuid_done
+    leaq  saf_cpuid_scratch(%rip), %r8
+    movl  $6, %ecx
+.Lcpuid_scratch:
+    pushq %rcx
+    pushq %r8
+    leaq  saf_op2(%rip), %rdi
+    movq  %r8, %rsi
+    call  asff_scan_streq
+    popq  %r8
+    popq  %rcx
+    testl %eax, %eax
+    jnz   .Lcpuid_save_hit
+    addq  $5, %r8
+    decq  %rcx
+    jnz   .Lcpuid_scratch
+    ret
+.Lcpuid_save_hit:
+    movq  %r8, saf_cpuid_reg(%rip)
+.Lcpuid_done:
+    ret
+
+# Report an unprotected cpuid at its own line.
+asff_cpuid_finish:
+    movq  saf_cpuid_line(%rip), %rdi
+    movq  $0, saf_cpuid_line(%rip)
+    testq %rdi, %rdi
+    jz    .Lcpuid_done
+    leaq  msg_s002_clob(%rip), %rsi
+    jmp   asff_diag_emit
+
+# Return 1 only for the xchgq which returns the saved value to %rbx.
+asff_cpuid_restore:
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_xchgq(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Lcpuid_done
+    leaq  saf_op1(%rip), %rdi
+    leaq  r_rbx(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Lcpuid_done
+    leaq  saf_op2(%rip), %rdi
+    movq  saf_cpuid_reg(%rip), %rsi
+    testq %rsi, %rsi
+    jnz   std_streq
+    xorl  %eax, %eax
     ret
 
 # ============================================================================
@@ -1054,7 +1675,19 @@ asff_safety_check_file:
     movq  %rcx, 16(%rsp)      # file_type
 
     movq  $0, saf_label_cnt(%rip)
+    movq  $0, saf_lbl_overflow(%rip)
+    movq  $-1, saf_eh_field(%rip)
     movq  $0, saf_global_cnt(%rip)
+    leaq  saf_lbl_ht(%rip), %rdi
+    movq  %rdi, saf_lbl_base(%rip)
+    movq  $(SAF_LABEL_CAP - 1), saf_lbl_mask(%rip)
+    xorl  %esi, %esi
+    movq  $(SAF_LABEL_CAP * SAF_LABEL_STRIDE), %rdx
+    call  std_memset
+    leaq  saf_glb_ht(%rip), %rdi
+    xorl  %esi, %esi
+    movq  $131072, %rdx
+    call  std_memset
     call  asff_mem_reset_file
 
     # ---- PASS 1: collect .L* local labels, .globl/.global symbols, & section symbols/sizes ----
@@ -1085,12 +1718,12 @@ asff_safety_check_file:
     # Check .globl / .global
     leaq  saf_line_buf(%rip), %rdi
     leaq  s_globl(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   .Lp1_globl
     leaq  saf_line_buf(%rip), %rdi
     leaq  s_global(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    .Lp1_chk_local_lbl
 .Lp1_globl:
@@ -1116,13 +1749,7 @@ asff_safety_check_file:
     incq  %rdi
     jmp   12b
 13:
-    movq  saf_global_cnt(%rip), %rcx
-    cmpq  $128, %rcx
-    jge   .Lp1_next
-    imulq $48, %rcx, %rax
-    leaq  saf_globals(%rip), %rsi
-    addq  %rax, %rsi
-    xorq  %rdx, %rdx
+    xorl  %edx, %edx
 14:
     movzbl (%rdi,%rdx,1), %eax
     testl %eax, %eax
@@ -1133,26 +1760,34 @@ asff_safety_check_file:
     je    15f
     cmpl  $',', %eax
     je    15f
-    cmpq  $46, %rdx
-    jge   15f
-    movb  %al, (%rsi,%rdx,1)
     incq  %rdx
     jmp   14b
 15:
-    movb  $0, (%rsi,%rdx,1)
     testq %rdx, %rdx
     jz    .Lp1_next
-    incq  saf_global_cnt(%rip)
+    movq  %rdx, %rsi
+    call  asff_glb_ht_insert
     jmp   .Lp1_next
 
 .Lp1_chk_local_lbl:
+    call  asff_mark_eh_edge
+    cmpb  $'j', saf_line_buf(%rip)
+    je    .Lp1_mark_edge
+    cmpl  $0x6e6f6c2e, saf_line_buf(%rip) # ".lon"
+    jne   .Lp1_label_definition
+    cmpb  $'g', saf_line_buf+4(%rip)
+    jne   .Lp1_label_definition
+.Lp1_mark_edge:
+    call  asff_mark_backward_edge
+    jmp   .Lp1_next
+.Lp1_label_definition:
     # Check if line starts with .L and contains ':'
     cmpb  $'.', saf_line_buf(%rip)
     jne   .Lp1_next
     cmpb  $'L', saf_line_buf+1(%rip)
     jne   .Lp1_next
     leaq  saf_line_buf(%rip), %rdi
-    xorq  %rdx, %rdx
+    xorl  %edx, %edx
 21:
     movzbl (%rdi,%rdx,1), %eax
     testl %eax, %eax
@@ -1166,27 +1801,9 @@ asff_safety_check_file:
     incq  %rdx
     jmp   21b
 22:
-    movq  saf_label_cnt(%rip), %rcx
-    cmpq  $512, %rcx
-    jge   .Lp1_next
-    imulq $48, %rcx, %rax
-    leaq  saf_labels(%rip), %rsi
-    addq  %rax, %rsi
-    cmpq  $46, %rdx
-    jle   23f
-    movq  $46, %rdx
-23:
-    movq  %rsi, %rdi
-    leaq  saf_line_buf(%rip), %rsi
-    pushq %rdx
-    call  std_memcpy
-    popq  %rdx
-    movq  saf_label_cnt(%rip), %rcx
-    imulq $48, %rcx, %rax
-    leaq  saf_labels(%rip), %rsi
-    addq  %rax, %rsi
-    movb  $0, (%rsi,%rdx,1)
-    incq  saf_label_cnt(%rip)
+    leaq  saf_line_buf(%rip), %rdi
+    movq  %rdx, %rsi
+    call  asff_lbl_ht_insert
 
 .Lp1_next:
     movq  %rbx, %r14
@@ -1197,6 +1814,8 @@ asff_safety_check_file:
 
     # ---- PASS 2: Full static safety verification ----
 .Lp2_start:
+    movq  $0, saf_cpuid_reg(%rip)
+    movq  $0, saf_cpuid_line(%rip)
     movq  $1, saf_in_text(%rip)
     movq  $0, saf_if_depth(%rip)
     movq  $0, saf_macro_depth(%rip)
@@ -1208,8 +1827,12 @@ asff_safety_check_file:
     movq  $0, saf_saved_mask(%rip)
     movq  $0, saf_clob_warned(%rip)
     movq  $0, saf_push_depth(%rip)
-    movq  $0, saf_snap_valid(%rip)
+    movq  $0, asff_saf_stack_unknown(%rip)
+    movq  $0, saf_cfi_active(%rip)
+    movq  $0, saf_probe_cfi(%rip)
+    movq  $0, saf_bsnap_cnt(%rip)
     movq  $0, saf_sc_taint(%rip)
+    movq  $0, saf_sc_defined(%rip)
     movq  $0, saf_rdx_ready(%rip)
     movq  $0, saf_rax_ready(%rip)
 
@@ -1323,6 +1946,10 @@ asff_safety_check_file:
     jmp   .Lp2_scan_lbl
 
 .Lp2_is_label:
+    pushq %rcx
+    call  asff_cpuid_finish
+    movq  $0, saf_cpuid_reg(%rip)
+    popq  %rcx
     # Copy label name into saf_tok, and save any trailing instruction after ':'!
     pushq %rcx                # save colon offset
     cmpq  $126, %rcx
@@ -1395,14 +2022,18 @@ asff_safety_check_file:
     movq  $0, saf_saved_mask(%rip)
     movq  $0, saf_clob_warned(%rip)
     movq  $0, saf_push_depth(%rip)
-    movq  $0, saf_snap_valid(%rip)
+    movq  $0, asff_saf_stack_unknown(%rip)
+    movq  $0, saf_cfi_active(%rip)
+    movq  $0, saf_probe_cfi(%rip)
+    movq  $0, saf_bsnap_cnt(%rip)
     movq  $0, saf_sc_taint(%rip)
+    movq  $0, saf_sc_defined(%rip)
     movq  $0, saf_rdx_ready(%rip)
     movq  $0, saf_rax_ready(%rip)
     call  asff_mem_reset_func
     leaq  saf_tok(%rip), %rdi
     leaq  s_start(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     movq  %rax, saf_is_start(%rip)
     jmp   .Lp2_after_label
 
@@ -1417,8 +2048,12 @@ asff_safety_check_file:
     movq  $0, saf_saved_mask(%rip)
     movq  $0, saf_clob_warned(%rip)
     movq  $0, saf_push_depth(%rip)
-    movq  $0, saf_snap_valid(%rip)
+    movq  $0, asff_saf_stack_unknown(%rip)
+    movq  $0, saf_cfi_active(%rip)
+    movq  $0, saf_probe_cfi(%rip)
+    movq  $0, saf_bsnap_cnt(%rip)
     movq  $0, saf_sc_taint(%rip)
+    movq  $0, saf_sc_defined(%rip)
     movq  $0, saf_rdx_ready(%rip)
     movq  $0, saf_rax_ready(%rip)
     movq  $0, saf_is_start(%rip)
@@ -1427,10 +2062,20 @@ asff_safety_check_file:
 
 .Lp2_local_lbl:
     movq  $0, saf_sc_taint(%rip)
+    movq  $0, saf_sc_defined(%rip)
     call  asff_mem_on_label
-    cmpq  $0, saf_last_term(%rip)
+    cmpq  $0, saf_in_func(%rip)
+    je    .Lp2_after_label
+    leaq  saf_tok(%rip), %rdi
+    call  asff_restore_label_snap
+    leaq  saf_tok(%rip), %rdi
+    call  asff_has_local_label
+    testq %rcx, %rcx
+    jz    35f
+    cmpq  $0, 8(%rcx)
     je    35f
-    call  asff_restore_snapshot
+    movq  $0, asff_mem_narrow_mask(%rip)
+    movq  $-1, asff_mem_slot_init(%rip)
 35:
     movq  $0, saf_last_term(%rip)
 
@@ -1442,15 +2087,38 @@ asff_safety_check_file:
 
 .Lp2_not_label:
     call  asff_split_insn
+    # A LOCK prefix does not change the instruction's register operands.
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_lock(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Lp2_prefix_done
+    leaq  saf_line_buf+4(%rip), %rsi
+.Lp2_lock_space:
+    movzbl (%rsi), %eax
+    cmpb  $' ', %al
+    je    .Lp2_lock_advance
+    cmpb  $'\t', %al
+    jne   .Lp2_lock_body
+.Lp2_lock_advance:
+    incq  %rsi
+    jmp   .Lp2_lock_space
+.Lp2_lock_body:
+    leaq  saf_line_buf(%rip), %rdi
+    call  std_strcpy
+    call  asff_split_insn
+.Lp2_prefix_done:
 
     # ---- Directives (start with '.') ----
     cmpb  $'.', saf_mnem(%rip)
     jne   .Lp2_insn
+    call  asff_cpuid_finish
+    movq  $0, saf_cpuid_reg(%rip)
 
     # .text -> in_text = 1
     leaq  saf_mnem(%rip), %rdi
     leaq  s_text(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    41f
     movq  $1, saf_in_text(%rip)
@@ -1459,17 +2127,17 @@ asff_safety_check_file:
     # .rodata / .data / .bss -> in_text = 0
     leaq  saf_mnem(%rip), %rdi
     leaq  s_rodata(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   411f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_data(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   411f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_bss(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    42f
 411:
@@ -1480,16 +2148,19 @@ asff_safety_check_file:
     # .section <name>[, "<flags>", ...] -> update in_text & check S007 (W^X)
     leaq  saf_mnem(%rip), %rdi
     leaq  s_section(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    43f
     leaq  saf_op1(%rip), %rdi
     leaq  s_dottext(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     movq  %rax, saf_in_text(%rip)
-    testq %rax, %rax
-    jnz   421f
     movq  $0, saf_in_func(%rip)
+    movq  $1, saf_last_term(%rip)
+    movq  $0, asff_saf_stack_unknown(%rip)
+    movq  $0, saf_cfi_active(%rip)
+    movq  $0, saf_probe_cfi(%rip)
+    movq  $0, saf_bsnap_cnt(%rip)
 421:
     # S007: check if saf_op2 quoted flags contain both 'w' and 'x'
     cmpb  $'"', saf_op2(%rip)
@@ -1521,20 +2192,117 @@ asff_safety_check_file:
     call  asff_saf_err
     jmp   .Lp2_next_stmt
 43:
+    # .cfi_startproc / .cfi_endproc: explicit compiler function boundaries
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_cfi_start(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    4301f
+    movq  $1, saf_in_func(%rip)
+    movq  $0, saf_func_has_insn(%rip)
+    movq  $0, saf_last_term(%rip)
+    movq  $0, saf_sp_delta(%rip)
+    movq  $0, saf_saved_mask(%rip)
+    movq  $0, saf_clob_warned(%rip)
+    movq  $0, saf_push_depth(%rip)
+    movq  $0, asff_saf_stack_unknown(%rip)
+    movq  $1, saf_cfi_active(%rip)
+    movq  $0, saf_probe_cfi(%rip)
+    movq  $0, saf_bsnap_cnt(%rip)
+    movq  $0, saf_sc_taint(%rip)
+    movq  $0, saf_sc_defined(%rip)
+    movq  $0, saf_rdx_ready(%rip)
+    movq  $0, saf_rax_ready(%rip)
+    call  asff_mem_reset_func
+    movq  %r14, %rdi
+    movq  %rbx, %rsi
+    call  asff_read_return_contract
+    jmp   .Lp2_next_stmt
+4301:
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_cfi_end(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    4302f
+    movq  $0, asff_mem_returns_void(%rip)
+    movq  $0, saf_in_func(%rip)
+    movq  $1, saf_last_term(%rip)
+    movq  $0, asff_saf_stack_unknown(%rip)
+    movq  $0, saf_cfi_active(%rip)
+    movq  $0, saf_probe_cfi(%rip)
+    movq  $0, saf_bsnap_cnt(%rip)
+    jmp   .Lp2_next_stmt
+4302:
+    # LLVM describes a page-probe loop with CFA in %r11 until %rsp
+    # has reached the target, then restores the CFA to %rsp.
+    cmpq  $0, saf_cfi_active(%rip)
+    je    .Lp2_after_probe
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_cfi_reg(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Lp2_probe_adjust
+    leaq  saf_op1(%rip), %rdi
+    leaq  r_r11(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Lp2_probe_restore
+    movq  $1, saf_probe_cfi(%rip)
+    jmp   .Lp2_next_stmt
+.Lp2_probe_restore:
+    cmpq  $2, saf_probe_cfi(%rip)
+    jne   .Lp2_probe_reset
+    leaq  saf_op1(%rip), %rdi
+    leaq  s_rsp(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Lp2_probe_reset
+    movq  $3, saf_probe_cfi(%rip)
+    jmp   .Lp2_next_stmt
+.Lp2_probe_adjust:
+    cmpq  $1, saf_probe_cfi(%rip)
+    jne   .Lp2_probe_offset
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_cfi_adj(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Lp2_after_probe
+    movq  $2, saf_probe_cfi(%rip)
+    jmp   .Lp2_next_stmt
+.Lp2_probe_offset:
+    cmpq  $3, saf_probe_cfi(%rip)
+    jne   .Lp2_after_probe
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_cfi_off(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Lp2_after_probe
+    # The operand is a bare integer in CFI.
+    leaq  saf_op1(%rip), %rdi
+    call  .Lpi_unsigned
+    testl %edx, %edx
+    jz    .Lp2_probe_reset
+    movq  $8, %rdx
+    subq  %rax, %rdx
+    movq  %rdx, saf_sp_delta(%rip)
+.Lp2_probe_reset:
+    movq  $0, saf_probe_cfi(%rip)
+    jmp   .Lp2_next_stmt
+.Lp2_after_probe:
     # S012: .if / .ifdef / .ifndef / .endif / .macro / .endm
     leaq  saf_mnem(%rip), %rdi
     leaq  s_if(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   431f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_ifdef(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   431f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_ifndef(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    432f
 431:
@@ -1543,7 +2311,7 @@ asff_safety_check_file:
 432:
     leaq  saf_mnem(%rip), %rdi
     leaq  s_endif(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    433f
     cmpq  $0, saf_if_depth(%rip)
@@ -1559,7 +2327,7 @@ asff_safety_check_file:
 433:
     leaq  saf_mnem(%rip), %rdi
     leaq  s_macro(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    434f
     incq  saf_macro_depth(%rip)
@@ -1567,7 +2335,7 @@ asff_safety_check_file:
 434:
     leaq  saf_mnem(%rip), %rdi
     leaq  s_endm(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    .Lp2_next_stmt
     cmpq  $0, saf_macro_depth(%rip)
@@ -1590,91 +2358,143 @@ asff_safety_check_file:
 
     movq  $1, saf_func_has_insn(%rip)
 
-    # Rust-grade Memory Safety checks (M001-M008)
+    # Lookahead must start at the very next statement.
+    xorl  %eax, %eax
+    movq  saf_rest_ptr(%rip), %rcx
+    cmpb  $0, (%rcx)
+    cmoveq %rbx, %rax
+    movq  %rax, asff_saf_next_line(%rip)
+    movq  %r15, asff_saf_file_end(%rip)
+
+    # Rust-grade Memory Safety checks (M001-M012)
     movl  %r12d, %edi
     call  asff_mem_check_insn
 
+    # Performance checks (P001-P008)
+    movl  %r12d, %edi
+    movq  %rbx, %rsi
+    movq  %r15, %rdx
+    movq  saf_rest_ptr(%rip), %rcx
+    call  asff_perf_check_insn
+
+    cmpq  $0, saf_cpuid_line(%rip)
+    je    .Lcpuid_instruction
+    call  asff_cpuid_restore
+    testl %eax, %eax
+    jz    .Lcpuid_unrestored
+    movq  $0, saf_cpuid_line(%rip)
+    movq  $0, saf_cpuid_reg(%rip)
+    movq  $0, saf_last_term(%rip)
+    jmp   .Lp2_next_stmt
+.Lcpuid_unrestored:
+    call  asff_cpuid_finish
+    movq  $0, saf_cpuid_reg(%rip)
+.Lcpuid_instruction:
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_cpuid(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Lcpuid_next_save
+    cmpq  $0, saf_in_func(%rip)
+    je    .Lcpuid_next_save
+    cmpq  $0, saf_is_start(%rip)
+    jne   .Lcpuid_next_save
+    cmpq  $0, asff_saf_stack_unknown(%rip)
+    jne   .Lcpuid_next_save
+    testq $1, saf_saved_mask(%rip)
+    jnz   .Lcpuid_next_save
+    testl %r12d, %r12d
+    jnz   .Lcpuid_next_save
+    movq  saf_lineno(%rip), %rax
+    movq  %rax, saf_cpuid_line(%rip)
+    cmpq  $0, saf_cpuid_reg(%rip)
+    jne   .Lcpuid_checked
+    call  asff_cpuid_finish
+.Lcpuid_next_save:
+    movq  $0, saf_cpuid_reg(%rip)
+    call  asff_cpuid_save
+.Lcpuid_checked:
     # S008: Dangerous / privileged / 32-bit ABI instructions
     leaq  saf_mnem(%rip), %rdi
     leaq  s_int(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    501f
     leaq  saf_op1(%rip), %rdi
     leaq  s_0x80(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_op1(%rip), %rdi
     leaq  s_128(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     jmp   51f
 501:
     leaq  saf_mnem(%rip), %rdi
     leaq  s_hlt(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cli(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_sti(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_sysenter(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_sysexit(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_iret(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_iretq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_inb(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_inw(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_inl(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_outb(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_outw(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   509f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_outl(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    51f
 509:
@@ -1688,47 +2508,47 @@ asff_safety_check_file:
     # Only check ALU/mov/cmp/test/push instructions (never jmp/jcc/call/loop)
     leaq  saf_mnem(%rip), %rdi
     leaq  s_mov(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_add(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_sub(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cmp(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_test(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_and(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_or(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_xor(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   511f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_push(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    52f
 511:
@@ -1747,17 +2567,18 @@ asff_safety_check_file:
     je    521f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_call(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   522f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_callq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    53f
     jmp   522f
 521:
-    call  asff_maybe_snapshot
+    leaq  saf_op1(%rip), %rdi
+    call  asff_record_branch_snap
 522:
     cmpb  $'.', saf_op1(%rip)
     jne   53f
@@ -1769,32 +2590,36 @@ asff_safety_check_file:
     jnz   53f
     testl %r12d, %r12d
     jnz   53f
-    incq  asff_eng_errors(%rip)
-    movq  saf_path(%rip), %rdi
-    movq  saf_lineno(%rip), %rsi
-    call  asff_print_loc
-    leaq  msg_s010_a(%rip), %rdi
-    call  std_print
-    leaq  saf_op1(%rip), %rdi
-    call  std_print
-    leaq  msg_s010_b(%rip), %rdi
-    call  std_print
+    leaq  msg_s010(%rip), %rdi
+    call  asff_saf_err
 
 53:
     # S004: Check if tainted %rcx / %r11 is READ by this instruction
     cmpq  $0, saf_sc_taint(%rip)
     je    54f
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_set(%rip), %rsi
+    call  asff_scan_starts_with
+    testl %eax, %eax
+    jz    .Lsc_implicit
+    leaq  saf_op1(%rip), %rdi
+    call  asff_sc_byte_bit
+    testq %rax, %rax
+    jz    .Lsc_implicit
+    orq   %rax, saf_sc_defined(%rip)
+    jmp   54f
+.Lsc_implicit:
     # Implicit %rcx readers: rep* / loop*
     testq $1, saf_sc_taint(%rip)
     jz    530f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_rep(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   5301f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_loop(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    530f
 5301:
@@ -1804,23 +2629,23 @@ asff_safety_check_file:
     # Self-xor (xor %rcx, %rcx) is a pure write, not a read!
     leaq  saf_mnem(%rip), %rdi
     leaq  s_xor(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    531f
     leaq  saf_op1(%rip), %rdi
     leaq  saf_op2(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   54f
 531:
     # Check op1 (source or sole operand — unless it's pop which writes op1)
     leaq  saf_mnem(%rip), %rdi
     leaq  s_pop(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   54f
     leaq  saf_op1(%rip), %rdi
-    call  asff_rcx_r11_mask
+    call  asff_sc_read_mask
     andq  saf_sc_taint(%rip), %rax
     jnz   535f
     # Also check op2 if it's a memory operand (has '(') OR cmp/test/add/sub/and/or/xor (reads op2 too)
@@ -1828,12 +2653,12 @@ asff_safety_check_file:
     je    54f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_mov(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   532f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_lea(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    533f
 532:
@@ -1847,7 +2672,7 @@ asff_safety_check_file:
     jz    54f
 533:
     leaq  saf_op2(%rip), %rdi
-    call  asff_rcx_r11_mask
+    call  asff_sc_read_mask
     andq  saf_sc_taint(%rip), %rax
     jz    54f
 535:
@@ -1865,7 +2690,7 @@ asff_safety_check_file:
     # 1) syscall -> S011 + set sc_taint = 3, rax_ready = 0
     leaq  saf_mnem(%rip), %rdi
     leaq  s_syscall(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    61f
     cmpq  $0, saf_rax_ready(%rip)
@@ -1876,6 +2701,7 @@ asff_safety_check_file:
     call  asff_saf_err
 601:
     movq  $3, saf_sc_taint(%rip)
+    movq  $0, saf_sc_defined(%rip)
     movq  $0, saf_rax_ready(%rip)
     movl  %r12d, %edi
     call  asff_mem_on_syscall
@@ -1887,16 +2713,17 @@ asff_safety_check_file:
     # 2) call / callq -> clears volatile tracking (sc_taint, rdx_ready, rax_ready)
     leaq  saf_mnem(%rip), %rdi
     leaq  s_call(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   611f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_callq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    62f
 611:
     movq  $0, saf_sc_taint(%rip)
+    movq  $0, saf_sc_defined(%rip)
     movq  $0, saf_rdx_ready(%rip)
     movq  $0, saf_rax_ready(%rip)
     movq  $0, saf_last_term(%rip)
@@ -1908,12 +2735,12 @@ asff_safety_check_file:
     # 3) ret / retq -> S003 (_start), S001 (sp_delta != 0), S002 (unrestored callee-saved), M001/M008
     leaq  saf_mnem(%rip), %rdi
     leaq  s_ret(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   621f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_retq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    63f
 621:
@@ -1928,6 +2755,10 @@ asff_safety_check_file:
     call  asff_saf_err
     jmp   .Lp2_next_stmt
 622:
+    cmpq  $0, asff_saf_stack_unknown(%rip)
+    jne   .Lp2_next_stmt
+    cmpq  $0, asff_mem_dyn_rsp(%rip)
+    jne   .Lp2_next_stmt
     cmpq  $0, saf_sp_delta(%rip)
     je    623f
     leaq  msg_s001(%rip), %rdi
@@ -1940,15 +2771,20 @@ asff_safety_check_file:
     jmp   .Lp2_next_stmt
 
 63:
-    # 4) jmp / ud2 -> terminator
+    # 4) jmp / jmpq / ud2 -> terminator
     leaq  saf_mnem(%rip), %rdi
     leaq  s_jmp(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
+    testl %eax, %eax
+    jnz   631f
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_jmpq(%rip), %rsi
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   631f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_ud2(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    64f
 631:
@@ -1959,12 +2795,12 @@ asff_safety_check_file:
     # 5) pushq / push -> sp_delta -= 8; if callee-saved reg, record in saved_mask & push_stack
     leaq  saf_mnem(%rip), %rdi
     leaq  s_pushq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   641f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_push(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    65f
 641:
@@ -1976,12 +2812,17 @@ asff_safety_check_file:
     testl %eax, %eax
     jz    .Lp2_next_stmt
     movl  %eax, %ecx
+    testq %rcx, saf_saved_mask(%rip)
+    jnz   .Lp2_next_stmt
     orq   %rcx, saf_saved_mask(%rip)
     movq  saf_push_depth(%rip), %rdx
     cmpq  $16, %rdx
     jge   .Lp2_next_stmt
     leaq  saf_push_stack(%rip), %rdi
-    movq  %rcx, (%rdi,%rdx,8)
+    movq  saf_sp_delta(%rip), %rax
+    shlq  $8, %rax
+    orq   %rcx, %rax
+    movq  %rax, (%rdi,%rdx,8)
     incq  saf_push_depth(%rip)
     jmp   .Lp2_next_stmt
 
@@ -1989,12 +2830,12 @@ asff_safety_check_file:
     # 6) popq / pop -> sp_delta += 8; check callee-saved restore order (S002)
     leaq  saf_mnem(%rip), %rdi
     leaq  s_popq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   651f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_pop(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    66f
 651:
@@ -2020,42 +2861,101 @@ asff_safety_check_file:
 6512:
     leaq  saf_op1(%rip), %rdi
     call  asff_callee_bit
-    testl %eax, %eax
-    jz    .Lp2_next_stmt
     movl  %eax, %ecx
     movq  saf_push_depth(%rip), %rdx
     testq %rdx, %rdx
-    jz    .Lp2_next_stmt
+    jz    .Lpop_unsaved_slot
     leaq  saf_push_stack(%rip), %rdi
-    cmpq  -8(%rdi,%rdx,8), %rcx
-    je    652f
-    # Mismatched pop order!
-    testl %r12d, %r12d
-    jnz   652f
-    leaq  msg_s002_order(%rip), %rdi
-    call  asff_saf_err
-652:
+    movq  -8(%rdi,%rdx,8), %rax
+    movq  %rax, %rdi
+    sarq  $8, %rdi
+    addq  $8, %rdi
+    cmpq  saf_sp_delta(%rip), %rdi
+    jne   .Lpop_unsaved_slot
+    # The popped slot contains an incoming callee-saved value.
+    andl  $255, %eax
     decq  saf_push_depth(%rip)
-    notq  %rcx
-    andq  %rcx, saf_saved_mask(%rip)
+    movl  %eax, %edx
+    notq  %rdx
+    andq  %rdx, saf_saved_mask(%rip)
+    cmpl  %eax, %ecx
+    je    .Lp2_next_stmt
+    leaq  msg_s002_order(%rip), %rdi
+    jmp   .Lpop_report
+.Lpop_unsaved_slot:
+    # An ordinary push/pop pair may use a register saved in another slot.
+    testl %ecx, %ecx
+    jz    .Lp2_next_stmt
+    testq %rcx, saf_saved_mask(%rip)
+    jnz   .Lp2_next_stmt
+    leaq  msg_s002_clob(%rip), %rdi
+.Lpop_report:
+    cmpq  $0, saf_in_func(%rip)
+    je    .Lp2_next_stmt
+    cmpq  $0, saf_is_start(%rip)
+    jne   .Lp2_next_stmt
+    cmpq  $0, asff_saf_stack_unknown(%rip)
+    jne   .Lp2_next_stmt
+    cmpq  $0, asff_mem_dyn_rsp(%rip)
+    jne   .Lp2_next_stmt
+    testl %r12d, %r12d
+    jnz   .Lp2_next_stmt
+    call  asff_saf_err
     jmp   .Lp2_next_stmt
 
 66:
+    # LEA can adjust %rsp without changing the condition flags.
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_leaq(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jnz   .Llea_rsp
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_lea(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Limmediate_rsp
+.Llea_rsp:
+    leaq  saf_op2(%rip), %rdi
+    leaq  s_rsp(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    67f
+    leaq  saf_op1(%rip), %rdi
+    call  asff_mem_rsp_displacement
+    testl %edx, %edx
+    jz    .Llea_rsp_unknown
+    addq  %rax, saf_sp_delta(%rip)
+    movq  %rax, %rdi
+    testq %rdi, %rdi
+    js    .Llea_rsp_sub
+    call  asff_mem_on_add_rsp
+    jmp   .Llea_rsp_done
+.Llea_rsp_sub:
+    negq  %rdi
+    call  asff_mem_on_sub_rsp
+    jmp   .Llea_rsp_done
+.Llea_rsp_unknown:
+    movq  $1, asff_mem_dyn_rsp(%rip)
+.Llea_rsp_done:
+    movq  $0, saf_last_term(%rip)
+    jmp   .Lp2_next_stmt
+.Limmediate_rsp:
     # 7) subq / addq $imm, %rsp
     leaq  saf_mnem(%rip), %rdi
     leaq  s_subq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   661f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_sub(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    662f
 661:
     leaq  saf_op2(%rip), %rdi
     leaq  s_rsp(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    67f
     leaq  saf_op1(%rip), %rdi
@@ -2070,18 +2970,18 @@ asff_safety_check_file:
 662:
     leaq  saf_mnem(%rip), %rdi
     leaq  s_addq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   663f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_add(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    67f
 663:
     leaq  saf_op2(%rip), %rdi
     leaq  s_rsp(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    67f
     leaq  saf_op1(%rip), %rdi
@@ -2098,12 +2998,12 @@ asff_safety_check_file:
     # 8) leave / leaveq -> restores rsp to rbp and pops rbp
     leaq  saf_mnem(%rip), %rdi
     leaq  s_leave(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   671f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_leaveq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    68f
 671:
@@ -2114,7 +3014,7 @@ asff_safety_check_file:
     testq %rdx, %rdx
     jz    .Lp2_next_stmt
     leaq  saf_push_stack(%rip), %rdi
-    cmpq  $2, -8(%rdi,%rdx,8)
+    cmpb  $2, -8(%rdi,%rdx,8)
     jne   .Lp2_next_stmt
     decq  saf_push_depth(%rip)
     andq  $~2, saf_saved_mask(%rip)
@@ -2124,22 +3024,22 @@ asff_safety_check_file:
     # 9) cqto / cqo / cdq / cltd -> rdx_ready = 1
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cqto(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   681f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cqo(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   681f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cdq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   681f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cltd(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    69f
 681:
@@ -2151,32 +3051,32 @@ asff_safety_check_file:
     # 10) div / divq / divl / idiv / idivq / idivl -> S006 if rdx_ready == 0
     leaq  saf_mnem(%rip), %rdi
     leaq  s_div(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   691f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_divq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   691f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_divl(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   691f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_idiv(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   691f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_idivq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   691f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_idivl(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    70f
 691:
@@ -2196,12 +3096,12 @@ asff_safety_check_file:
     # cmp* and test* do NOT write their destination operand!
     leaq  saf_mnem(%rip), %rdi
     leaq  s_cmp(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   .Lp2_next_stmt
     leaq  saf_mnem(%rip), %rdi
     leaq  s_test(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   .Lp2_next_stmt
 
@@ -2212,31 +3112,61 @@ asff_safety_check_file:
     # Only single-operand write mnemonics: inc/dec/neg/not
     leaq  saf_mnem(%rip), %rdi
     leaq  s_inc(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   701f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_dec(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   701f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_neg(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   701f
     leaq  saf_mnem(%rip), %rdi
     leaq  s_not(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    .Lp2_next_stmt
 701:
     leaq  saf_op1(%rip), %r13
 
 71:
-    # Only direct register writes (starts with '%')
+    # Only direct register writes (starts with '%'); handle movq %callee, N(%rsp)/(%rbp) on mem dest
     cmpb  $'%', (%r13)
-    jne   .Lp2_next_stmt
+    je    715f
+    cmpq  $0, saf_in_func(%rip)
+    je    .Lp2_next_stmt
+    leaq  saf_mnem(%rip), %rdi
+    leaq  s_movq(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Lp2_next_stmt
+    leaq  saf_op1(%rip), %rdi
+    call  asff_callee_bit
+    testl %eax, %eax
+    jz    .Lp2_next_stmt
+    pushq %rax
+    leaq  saf_op2(%rip), %rdi
+    leaq  s_prsp(%rip), %rsi
+    call  asff_contains
+    testl %eax, %eax
+    jnz   711f
+    leaq  saf_op2(%rip), %rdi
+    leaq  s_prbp(%rip), %rsi
+    call  asff_contains
+    testl %eax, %eax
+    jz    712f
+711:
+    popq  %rcx
+    orq   %rcx, saf_saved_mask(%rip)
+    jmp   .Lp2_next_stmt
+712:
+    popq  %rcx
+    jmp   .Lp2_next_stmt
+715:
 
     # Clear syscall taint if writing %rcx or %r11
     movq  %r13, %rdi
@@ -2258,7 +3188,9 @@ asff_safety_check_file:
     jz    73f
     movq  $1, saf_rdx_ready(%rip)
 73:
-    # S002: Callee-saved register written without saving! (skip in _start or outside function)
+    # S002 requires a known incoming save state.
+    cmpq  $0, asff_saf_stack_unknown(%rip)
+    jne   .Lp2_next_stmt
     cmpq  $0, saf_in_func(%rip)
     je    .Lp2_next_stmt
     cmpq  $0, saf_is_start(%rip)
@@ -2281,7 +3213,7 @@ asff_safety_check_file:
     # xchg* also writes op1!
     leaq  saf_mnem(%rip), %rdi
     leaq  s_xchg(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    .Lp2_next_stmt
     leaq  saf_op1(%rip), %rdi
@@ -2309,6 +3241,7 @@ asff_safety_check_file:
     jmp   .Lp2_loop
 
 .Lp2_eof:
+    call  asff_cpuid_finish
     # S012: Unclosed .if or .macro at EOF
     cmpq  $0, saf_if_depth(%rip)
     jne   81f
@@ -2319,6 +3252,15 @@ asff_safety_check_file:
     leaq  msg_s012(%rip), %rdi
     call  asff_saf_err
 82:
+    movq  saf_lbl_mask(%rip), %rsi
+    cmpq  $(SAF_LABEL_CAP - 1), %rsi
+    je    .Lp2_free_done
+    incq  %rsi
+    shlq  $4, %rsi
+    movq  saf_lbl_base(%rip), %rdi
+    movq  $STD_SYS_MUNMAP, %rax
+    syscall
+.Lp2_free_done:
     addq  $24, %rsp
     popq  %r15
     popq  %r14

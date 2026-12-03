@@ -100,7 +100,7 @@ asff_ignore_load_dir:
     leaq  ign_read_buf(%rip), %rsi
     movq  $16383, %rdx
     call  std_read_file
-    cmpq  $0, %rax
+    testq %rax, %rax
     jle   .Lign_load_done
 
     leaq  ign_read_buf(%rip), %r14

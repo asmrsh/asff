@@ -1,0 +1,7 @@
+// expect: E0061
+fn sum(a: u8, b: u8) -> u8 {
+    a + b
+}
+fn main() {
+    sum(1);
+}

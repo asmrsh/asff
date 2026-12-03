@@ -376,15 +376,16 @@ asff_t31:
 EOF
 expect_rule "T31-dangling-stack-ptr-rbp" "M001" "$TMP/t31.s"
 
-# T32 (M002): Stack red-zone write below %rsp
+# T32: A leaf may write anywhere within the SysV red zone.
 cat > "$TMP/t32.s" <<'EOF'
 .text
 .globl asff_t32
 asff_t32:
-    movq  %rdi, -8(%rsp)
+    movq  %rdi, -128(%rsp)
+    movq  -128(%rsp), %rax
     ret
 EOF
-expect_rule "T32-stack-red-zone-write" "M002" "$TMP/t32.s"
+expect_clean "T32-legal-leaf-red-zone" "$TMP/t32.s"
 
 # T33 (M002): Stack buffer out-of-bounds write clobbering return address
 cat > "$TMP/t33.s" <<'EOF'
@@ -851,7 +852,7 @@ asff_t52:
 EOF
 expect_rule "T52-stack-escape-global" "M010" "$TMP/t52.s"
 
-# T53: M011 — 32-bit movl truncates 64-bit pointer
+# T53: M011 — A narrowed register copy is subsequently dereferenced.
 cat > "$TMP/t53.s" <<'EOF'
 .section .bss
 buf_t53: .space 64
@@ -860,6 +861,7 @@ buf_t53: .space 64
 asff_t53:
     leaq  buf_t53(%rip), %rax
     movl  %eax, %edi
+    movq  (%rdi), %rax
     ret
 EOF
 expect_rule "T53-ptr-trunc-movl" "M011" "$TMP/t53.s"
@@ -1004,7 +1006,7 @@ asff_p14:
     xorl  %edi, %edi
     leaq  ok_buf(%rip), %rsi
     movq  $32, %rdx
-    movq  $0, %rax
+    xorl  %eax, %eax
     syscall
     ret
 EOF
@@ -1230,6 +1232,996 @@ else
     printf "  \033[31mFAIL\033[0m [D02-rgbds-inc-issue1] (rc=%d)\n%s\n" "$rc" "$out"
     FAIL=$((FAIL + 1))
 fi
+
+echo "=== Performance Linter (P001-P008) & Safe Auto-Fix (--fix) Tests ==="
+
+# P001: movq/movl $0, %reg
+cat > "$TMP/perf_p001.s" <<'EOF'
+.text
+.globl pf_p001
+pf_p001:
+    movq  $0, %rax
+    ret
+EOF
+expect_rule "PF-P001-mov-zero" "P001" "$TMP/perf_p001.s"
+
+# P002: cmp $0, %reg
+cat > "$TMP/perf_p002.s" <<'EOF'
+.text
+.globl pf_p002
+pf_p002:
+    cmpq  $0, %rdi
+    jz    1f
+    movq  $1, %rax
+    ret
+1:
+    xorl  %eax, %eax
+    ret
+EOF
+expect_rule "PF-P002-cmp-zero" "P002" "$TMP/perf_p002.s"
+
+# P003: movq %r64, %r64
+cat > "$TMP/perf_p003.s" <<'EOF'
+.text
+.globl pf_p003
+pf_p003:
+    movq  %rax, %rax
+    ret
+EOF
+expect_rule "PF-P003-self-mov" "P003" "$TMP/perf_p003.s"
+
+# P004: addq/shlq $0, %r64
+cat > "$TMP/perf_p004.s" <<'EOF'
+.text
+.globl pf_p004
+pf_p004:
+    addq  $0, %rax
+    ret
+EOF
+expect_rule "PF-P004-add-zero" "P004" "$TMP/perf_p004.s"
+
+# P005: imulq $2^k, %r64
+cat > "$TMP/perf_p005.s" <<'EOF'
+.text
+.globl pf_p005
+pf_p005:
+    imulq $16, %rdi
+    movq  %rdi, %rax
+    ret
+EOF
+expect_rule "PF-P005-imul-pow2" "P005" "$TMP/perf_p005.s"
+
+# P006: slow legacy instructions (loop, enter, jrcxz, mem xchg)
+cat > "$TMP/perf_p006a.s" <<'EOF'
+.text
+.globl pf_p006a
+pf_p006a:
+1:
+    loop  1b
+    ret
+EOF
+expect_rule "PF-P006-loop" "P006" "$TMP/perf_p006a.s"
+
+cat > "$TMP/perf_p006b.s" <<'EOF'
+.text
+.globl pf_p006b
+pf_p006b:
+    xchgq %rax, (%rdi)
+    ret
+EOF
+expect_rule "PF-P006-xchg-mem" "P006" "$TMP/perf_p006b.s"
+
+# P007: zero-offset leaq (%r64), %r64
+cat > "$TMP/perf_p007.s" <<'EOF'
+.text
+.globl pf_p007
+pf_p007:
+    leaq  (%rsi), %rdi
+    movq  %rdi, %rax
+    ret
+EOF
+expect_rule "PF-P007-zero-lea" "P007" "$TMP/perf_p007.s"
+
+# P008: redundant jmp to immediately following label
+cat > "$TMP/perf_p008.s" <<'EOF'
+.text
+.globl pf_p008
+pf_p008:
+    jmp   .Lnext
+.Lnext:
+    xorl  %eax, %eax
+    ret
+EOF
+expect_rule "PF-P008-redundant-jmp" "P008" "$TMP/perf_p008.s"
+
+# False-positive guards for P001-P008 (MUST PASS CLEAN)
+cat > "$TMP/perf_clean.s" <<'EOF'
+.text
+.globl asff_pf_clean
+asff_pf_clean:
+    # Live flags across movq $0: must NOT trigger P001
+    cmpq  %rsi, %rdi
+    movq  $0, %rax
+    cmove %rdx, %rax
+    # 32-bit self-move zero-extends upper 32 bits: must NOT trigger P003
+    movl  %eax, %eax
+    # 3-operand imulq and non-pow2 imulq: must NOT trigger P005
+    imulq $8, %rsi, %rdi
+    imulq $3, %rax
+    # reg-reg xchg has no implicit LOCK: must NOT trigger P006
+    xchgq %rax, %rdx
+    # non-zero offset leaq: must NOT trigger P007
+    leaq  8(%rsi), %rdi
+    ret
+EOF
+expect_clean "PF-CLEAN-false-positive-guards" "$TMP/perf_clean.s"
+
+# FX01: --fix fixes W001-W004 + P001/P002/P003/P004/P005/P007/P008 cleanly,
+# preserves comments, # asff: allow, and live-flag movq $0
+printf '.text\r\n.globl asff_fx_all\r\nasff_fx_all:\r\n\tmovq  $0, %%rax   # zero ret\r\n    cmpq  $0, %%rdi   \r\n    jz    .Lend\r\n    movq  %%rdi, %%rdi\r\n    addq  $0, %%rdi\r\n    imulq $8, %%rdi   # scale\r\n    leaq  (%%rdi), %%rax\r\n    movq  $0, %%rcx   # asff: allow\r\n    cmpq  %%rsi, %%rdi\r\n    movq  $0, %%rdx\r\n    cmove %%rax, %%rdx\r\n    jmp   .Lend\r\n.Lend:\r\n    ret' > "$TMP/fx01.s"
+out=$("$ASFF" check --fix "$TMP/fx01.s" 2>&1)
+rc=$?
+if [ "$rc" -eq 0 ] \
+   && printf '%s\n' "$out" | grep -q "Fixed " \
+   && grep -q "xorl  %eax, %eax  # zero ret" "$TMP/fx01.s" \
+   && grep -q "testq %rdi, %rdi" "$TMP/fx01.s" \
+   && grep -q "shlq  \$3, %rdi  # scale" "$TMP/fx01.s" \
+   && grep -q "movq  %rdi, %rax" "$TMP/fx01.s" \
+   && grep -q "movq  \$0, %rcx   # asff: allow" "$TMP/fx01.s" \
+   && grep -q "movq  \$0, %rdx" "$TMP/fx01.s" \
+   && ! grep -q "movq  %rdi, %rdi" "$TMP/fx01.s" \
+   && ! grep -q "addq  \$0, %rdi" "$TMP/fx01.s" \
+   && ! grep -q "jmp   .Lend" "$TMP/fx01.s"; then
+    printf "  \033[32mPASS\033[0m [FX01-fix-all-safe-rules] fixed W001-W004 + P001-P005/P007/P008 & verified with as\n"
+    PASS=$((PASS + 1))
+else
+    printf "  \033[31mFAIL\033[0m [FX01-fix-all-safe-rules] (rc=%d)\n%s\n--- file ---\n%s\n" "$rc" "$out" "$(cat "$TMP/fx01.s")"
+    FAIL=$((FAIL + 1))
+fi
+
+# FX02: --fix wraps .inc header missing .ifndef guard (I001)
+cat > "$TMP/my_hdr.inc" <<'EOF'
+.equ MY_CONST, 42
+EOF
+out=$("$ASFF" check --fix "$TMP/my_hdr.inc" 2>&1)
+rc=$?
+if [ "$rc" -eq 0 ] \
+   && grep -q "^\.ifndef MY_HDR_INC$" "$TMP/my_hdr.inc" \
+   && grep -q "^\.equ MY_HDR_INC, 1$" "$TMP/my_hdr.inc" \
+   && grep -q "^\.endif$" "$TMP/my_hdr.inc"; then
+    printf "  \033[32mPASS\033[0m [FX02-fix-inc-guard-i001] added .ifndef MY_HDR_INC guard\n"
+    PASS=$((PASS + 1))
+else
+    printf "  \033[31mFAIL\033[0m [FX02-fix-inc-guard-i001] (rc=%d)\n%s\n--- file ---\n%s\n" "$rc" "$out" "$(cat "$TMP/my_hdr.inc")"
+    FAIL=$((FAIL + 1))
+fi
+
+# FX03: --fix with mixed fixable (P002) + unfixable (P006) fixes P002 and still reports P006
+cat > "$TMP/fx03.s" <<'EOF'
+.text
+.globl asff_fx_mixed
+asff_fx_mixed:
+    cmpq  $0, %rdi
+    jz    1f
+1:
+    loop  1b
+    ret
+EOF
+rc=0
+out=$("$ASFF" check --fix "$TMP/fx03.s" 2>&1) || rc=$?
+if [ "$rc" -eq 1 ] \
+   && printf '%s\n' "$out" | grep -q "P006" \
+   && printf '%s\n' "$out" | grep -q "Fixed 1 issue(s)" \
+   && grep -q "testq %rdi, %rdi" "$TMP/fx03.s"; then
+    printf "  \033[32mPASS\033[0m [FX03-fix-mixed-unfixable] fixed P002, preserved & reported unfixable P006\n"
+    PASS=$((PASS + 1))
+else
+    printf "  \033[31mFAIL\033[0m [FX03-fix-mixed-unfixable] (rc=%d)\n%s\n" "$rc" "$out"
+    FAIL=$((FAIL + 1))
+fi
+
+echo "=== Large File, S010 Dedup & Compiler-Generated CFG Tests ==="
+
+# LG01: Large file (>256 KB) with >600 local .L labels must not truncate (no false W004/S010)
+python3 - "$TMP/lg01.s" <<'PYEOF'
+import sys
+with open(sys.argv[1], "w") as f:
+    f.write(".text\n.globl asff_lg01\nasff_lg01:\n")
+    for i in range(700):
+        f.write(f"    je    .Lblk_{i}\n")
+        f.write("    nop\n" * 40)
+        f.write(f".Lblk_{i}:\n")
+    f.write("    ret\n")
+PYEOF
+expect_clean "LG01-large-file-mmap" "$TMP/lg01.s"
+
+# Fixing a large input may also grow it beyond the original mapping.
+python3 - "$TMP/large-fix.s" <<'PYEOF'
+import sys
+with open(sys.argv[1], "w") as f:
+    f.write(".text\n.globl asff_large_fix\nasff_large_fix:\n")
+    f.write("\tnop\n" * 55000)
+    f.write("    movl $0, %eax\n    ret\n")
+PYEOF
+expect_clean "large-fix-output-grows" "$TMP/large-fix.s" "--fix"
+if ! grep -Fq 'xorl  %eax, %eax' "$TMP/large-fix.s" ||
+   [ "$(grep -c '^    nop$' "$TMP/large-fix.s")" -ne 55000 ]; then
+    printf '  FAIL [large-fix-complete-output] missing rewritten code\n'
+    FAIL=$((FAIL + 1))
+fi
+
+# LG02: Multiple S010 undefined local branch targets must be deduplicated into one diagnostic line
+cat > "$TMP/lg02.s" <<'EOF'
+.text
+.globl asff_lg02
+asff_lg02:
+    je    .Lmissing_1
+    je    .Lmissing_2
+    je    .Lmissing_3
+    ret
+EOF
+out=$("$ASFF" check --no-asm "$TMP/lg02.s" 2>&1 || true)
+s010_lines=$(printf '%s\n' "$out" | grep -c "S010" || true)
+if [ "$s010_lines" -eq 1 ] && printf '%s\n' "$out" | grep -q ":4-6 (3x):"; then
+    printf "  \033[32mPASS\033[0m [LG02-s010-dedup] deduplicated 3 S010 errors into 1 line\n"
+    PASS=$((PASS + 1))
+else
+    printf "  \033[31mFAIL\033[0m [LG02-s010-dedup]\n%s\n" "$out"
+    FAIL=$((FAIL + 1))
+fi
+
+# LG03: LLVM/GCC multi-epilogue + .cfi_startproc/.cfi_endproc + jmpq tail-call + pushq arg + movq spill
+cat > "$TMP/lg03.s" <<'EOF'
+.section .text.fn_a,"ax",@progbits
+fn_a:
+.Lfunc_begin0:
+    .cfi_startproc
+    pushq %r14
+    pushq %rbx
+    subq  $8, %rsp
+    testq %rdi, %rdi
+    je    .LBB0_2
+    movq  %rdi, %rbx
+    pushq %rbx
+    call  ext_fn
+    addq  $8, %rsp
+    addq  $8, %rsp
+    popq  %rbx
+    popq  %r14
+    jmpq  *ext_tail@GOTPCREL(%rip)
+.LBB0_2:
+    addq  $8, %rsp
+    popq  %rbx
+    popq  %r14
+    retq
+.Lfunc_end0:
+    .cfi_endproc
+
+.section .text.fn_b,"ax",@progbits
+fn_b:
+    .cfi_startproc
+    subq  $24, %rsp
+    movq  %r12, 8(%rsp)
+    movq  %rdi, %r12
+    movq  8(%rsp), %r12
+    addq  $24, %rsp
+    retq
+    .cfi_endproc
+EOF
+out=$("$ASFF" check --no-asm "$TMP/lg03.s" 2>&1)
+rc=$?
+if [ "$rc" -eq 0 ]; then
+    printf "  \033[32mPASS\033[0m [LG03-llvm-cfg-cfi] clean (0 false positives)\n"
+    PASS=$((PASS + 1))
+else
+    printf "  \033[31mFAIL\033[0m [LG03-llvm-cfg-cfi]\n%s\n" "$out"
+    FAIL=$((FAIL + 1))
+fi
+
+cat > "$TMP/numeric-forward.s" <<'EOF'
+.text
+.globl asff_numeric_forward
+asff_numeric_forward:
+    pushq %rbx
+    testq %rdi, %rdi
+    je 12f
+    popq %rbx
+    ret
+12:
+    popq %rbx
+    pushq %r12
+    testq %rsi, %rsi
+    je 12f
+    popq %r12
+    ret
+12:
+    popq %r12
+    ret
+EOF
+expect_clean "reused-numeric-forward-branches" "$TMP/numeric-forward.s"
+
+# Compiler block layout can place the loop's latch before its header.
+cat > "$TMP/branch-frame.s" <<'EOF'
+.text
+.globl asff_branch_frame
+asff_branch_frame:
+    .cfi_startproc
+    testq %rdi, %rdi
+    je    .Lempty
+    pushq %rbx
+    .cfi_def_cfa_offset 16
+    jmp   .Lhead
+.Llatch:
+    decq  %rdi
+    je    .Lleave
+.Lhead:
+    movq  %rdi, %rbx
+    testq %rbx, %rbx
+    jne   .Llatch
+.Lleave:
+    popq  %rbx
+    .cfi_def_cfa_offset 8
+.Lempty:
+    retq
+    .cfi_endproc
+EOF
+expect_clean "compiler-loop-and-shrink-wrapped-save" "$TMP/branch-frame.s"
+
+cat > "$TMP/vector-store.s" <<'EOF'
+.text
+.globl asff_vector_store
+asff_vector_store:
+    subq   $32, %rsp
+    movups %xmm0, 8(%rsp)
+    movq   16(%rsp), %rax
+    leaq   16(%rsp), %rdx
+    movq   -8(%rdx), %rcx
+    addq   $32, %rsp
+    ret
+EOF
+expect_clean "vector-store-and-stack-interior-pointer" "$TMP/vector-store.s"
+
+cat > "$TMP/vector-oob.s" <<'EOF'
+.text
+.globl asff_vector_oob
+asff_vector_oob:
+    subq   $16, %rsp
+    movups %xmm0, 8(%rsp)
+    addq   $16, %rsp
+    ret
+EOF
+expect_rule "vector-store-crosses-frame-end" "M002" "$TMP/vector-oob.s"
+
+cat > "$TMP/redzone-oob.s" <<'EOF'
+.text
+.globl asff_redzone_oob
+asff_redzone_oob:
+    movq %rdi, -129(%rsp)
+    ret
+EOF
+expect_rule "red-zone-lower-bound" "M002" "$TMP/redzone-oob.s"
+
+cat > "$TMP/redzone-overlap.s" <<'EOF'
+.text
+.globl asff_redzone_overlap
+asff_redzone_overlap:
+    movq %rdi, -1(%rsp)
+    ret
+EOF
+expect_rule "red-zone-overlaps-return-address" "M002" "$TMP/redzone-overlap.s"
+
+cat > "$TMP/redzone-call.s" <<'EOF'
+.text
+.globl asff_redzone_call
+asff_redzone_call:
+    subq $8, %rsp
+    movq %rdi, -16(%rsp)
+    call other_function
+    movq -16(%rsp), %rax
+    addq $8, %rsp
+    ret
+EOF
+expect_rule "red-zone-clobbered-across-call" "M002" "$TMP/redzone-call.s"
+
+cat > "$TMP/cpuid.s" <<'EOF'
+.text
+.globl asff_cpuid_saved
+asff_cpuid_saved:
+    movq %rbx, %rdi
+    cpuid
+    xchgq %rbx, %rdi
+    ret
+EOF
+expect_clean "cpuid-restores-rbx-from-scratch" "$TMP/cpuid.s"
+sed 's/xchgq %rbx, %rdi/xchgq %rbx, %rsi/' "$TMP/cpuid.s" > "$TMP/cpuid-bad.s"
+expect_rule "cpuid-wrong-restore" "S002" "$TMP/cpuid-bad.s"
+
+cat > "$TMP/flag-flow.s" <<'EOF'
+.text
+.globl asff_flag_flow
+asff_flag_flow:
+    .cfi_startproc
+    testq %rdi, %rdi
+    movl $0, %eax
+    .cfi_def_cfa_offset 8
+    subss %xmm0, %xmm1
+    jmp .Luse_flags
+    nop
+.Luse_flags:
+    setne %al
+    ret
+    .cfi_endproc
+EOF
+expect_clean "flags-survive-directive-simd-and-jump" "$TMP/flag-flow.s" "--fix"
+if ! grep -Fq 'movl $0, %eax' "$TMP/flag-flow.s"; then
+    printf '  FAIL [flags-live-move-preserved] --fix replaced the flag-preserving move\n'
+    FAIL=$((FAIL + 1))
+fi
+
+# A million-line compiler file can exceed the first hash table without
+# invalidating backward edges or suppressing real undefined targets.
+python3 - "$TMP/grown-label-table.s" <<'PYEOF'
+import sys
+with open(sys.argv[1], "w") as f:
+    f.write(".text\n")
+    for i in range(100000):
+        f.write(f".Lentry{i}:\n")
+    f.write("    jne .Lentry99999\n    jne .Lmissing_label\n    ret\n")
+PYEOF
+out=$("$ASFF" check --no-asm "$TMP/grown-label-table.s" 2>&1) || true
+if printf '%s\n' "$out" | grep -q ':100003:.*S010' &&
+   printf '%s\n' "$out" | grep -q 'Found 1 error(s), 0 warning(s)'; then
+    printf '  PASS [grown-label-table-keeps-undefined-check]\n'
+    PASS=$((PASS + 1))
+else
+    printf '  FAIL [grown-label-table-keeps-undefined-check]\n%s\n' "$out"
+    FAIL=$((FAIL + 1))
+fi
+
+cat > "$TMP/jump-table-slots.s" <<'EOF'
+.text
+.globl asff_jump_table_slots
+asff_jump_table_slots:
+    .cfi_startproc
+    subq  $8, %rsp
+    testl %edi, %edi
+    je .Ldispatch
+    leaq .LJTI_test(%rip), %rdx
+    movq %rsi, (%rsp)
+    movslq (%rdx), %rax
+    addq %rdx, %rax
+    jmp *%rax
+.Ldispatch:
+    movq $5, (%rsp)
+    jmp .Ldone
+.Lreturn:
+    movq (%rsp), %rsi
+.Ldone:
+    movq %rsi, %rax
+    addq $8, %rsp
+    ret
+    .cfi_endproc
+.section .rodata
+.LJTI_test:
+    .long .Lreturn-.LJTI_test
+EOF
+expect_clean "compiler-jump-table-stack-input" "$TMP/jump-table-slots.s"
+
+cat > "$TMP/temp-push.s" <<'EOF'
+.text
+.globl asff_temp_push
+asff_temp_push:
+    pushq %r15
+    pushq %rbx
+    pushq $1
+    popq %r15
+    pushq %rax
+    leaq 8(%rsp), %rsp
+    popq %rbx
+    popq %r15
+    ret
+EOF
+expect_clean "temporary-push-and-lea-frame-adjustment" "$TMP/temp-push.s"
+
+cat > "$TMP/address-bits.s" <<'EOF'
+.section .bss
+bits_target: .space 8
+.text
+.globl asff_address_bits
+asff_address_bits:
+    leaq bits_target(%rip), %rax
+    movl %eax, %edx
+    shrl $8, %edx
+    movl %edx, %eax
+    ret
+EOF
+expect_clean "intentional-address-bit-extraction" "$TMP/address-bits.s"
+sed 's/movl %eax, %edx/movl %eax, %edx; movb (%rdx), %cl/' "$TMP/address-bits.s" > "$TMP/address-bits-deref.s"
+expect_rule "truncated-address-used-before-shift" "M011" "$TMP/address-bits-deref.s"
+
+cat > "$TMP/page-probe.s" <<'EOF'
+.text
+.globl asff_page_probe
+asff_page_probe:
+    .cfi_startproc
+    pushq %rbx
+    .cfi_def_cfa_offset 16
+    movq %rsp, %r11
+    subq $8192, %r11
+    .cfi_def_cfa_register %r11
+    .cfi_adjust_cfa_offset 8192
+.Lprobe:
+    subq $4096, %rsp
+    movq $0, (%rsp)
+    cmpq %r11, %rsp
+    jne .Lprobe
+    .cfi_def_cfa_register %rsp
+    .cfi_def_cfa_offset 8208
+    movq %rdi, 8000(%rsp)
+    addq $8192, %rsp
+    popq %rbx
+    ret
+    .cfi_endproc
+EOF
+expect_clean "compiler-page-probe-frame" "$TMP/page-probe.s"
+sed 's/8000(%rsp)/8200(%rsp)/' "$TMP/page-probe.s" > "$TMP/page-probe-oob.s"
+expect_rule "compiler-page-probe-frame-oob" "M002" "$TMP/page-probe-oob.s"
+
+cat > "$TMP/syscall-setcc.s" <<'EOF'
+.text
+.globl asff_syscall_setcc
+asff_syscall_setcc:
+    xorl %eax, %eax
+    syscall
+    testq %rax, %rax
+    setne %cl
+    movzbl %cl, %eax
+    ret
+EOF
+expect_clean "syscall-setcc-redefines-only-low-byte" "$TMP/syscall-setcc.s"
+sed 's/movzbl %cl, %eax/movq %rcx, %rax/' "$TMP/syscall-setcc.s" > "$TMP/syscall-setcc-wide.s"
+expect_rule "syscall-setcc-does-not-restore-wide-register" "S004" "$TMP/syscall-setcc-wide.s"
+
+cat > "$TMP/cas-state.s" <<'EOF'
+.text
+.globl asff_cas_state
+asff_cas_state:
+    xorl %eax, %eax
+    lock cmpxchgq %rsi, (%rdi)
+    je .Ldone
+    movq (%rax), %rax
+.Ldone:
+    ret
+EOF
+expect_clean "cmpxchg-result-replaces-accumulator" "$TMP/cas-state.s"
+
+cat > "$TMP/imul-source.s" <<'EOF'
+.text
+.globl asff_imul_source
+asff_imul_source:
+    imulq $24, 8(%rsp), %rax
+    ret
+EOF
+expect_clean "imul-three-operands-reads-stack-argument" "$TMP/imul-source.s"
+
+cat > "$TMP/vex-store.s" <<'EOF'
+.text
+.globl asff_vex_store
+asff_vex_store:
+    subq $48, %rsp
+    vmovdqu %ymm0, 8(%rsp)
+    movq 32(%rsp), %rax
+    addq $48, %rsp
+    ret
+EOF
+expect_clean "vex-store-initializes-full-vector" "$TMP/vex-store.s"
+sed 's/8(%rsp)/24(%rsp)/' "$TMP/vex-store.s" > "$TMP/vex-oob.s"
+expect_rule "vex-store-width-detects-frame-overlap" "M002" "$TMP/vex-oob.s"
+
+cat > "$TMP/exception-stack-input.s" <<'EOF'
+.text
+.globl asff_exception_stack_input
+asff_exception_stack_input:
+.Lfunc_begin0:
+    .cfi_startproc
+    subq $8, %rsp
+    testq %rdi, %rdi
+    jne .Lpayload
+    call abort
+.Llanding:
+    movq (%rsp), %rax
+    addq $8, %rsp
+    ret
+.Lpayload:
+    movq %rsi, (%rsp)
+.Lcall_start:
+    call may_throw
+.Lcall_end:
+    addq $8, %rsp
+    ret
+    .cfi_endproc
+.section .gcc_except_table,"a",@progbits
+.Lcst_begin0:
+    .uleb128 .Lcall_start-.Lfunc_begin0
+    .uleb128 .Lcall_end-.Lcall_start
+    .uleb128 .Llanding-.Lfunc_begin0
+    .byte 0
+.Lcst_end0:
+EOF
+expect_clean "exception-landing-pad-stack-input" "$TMP/exception-stack-input.s"
+
+# Verify both the suggested rewrite and the actual flag-dependent result.
+cat > "$TMP/flags-through-syscall.s" <<'EOF'
+.text
+.globl _start
+_start:
+    movl $39, %eax
+    stc
+    movl $0, %edi
+    syscall
+    setc %dil
+    movl $60, %eax
+    syscall
+EOF
+expect_clean "p001-preserves-flags-across-syscall" "$TMP/flags-through-syscall.s" "--fix"
+as --fatal-warnings -o "$TMP/flags-through-syscall.o" "$TMP/flags-through-syscall.s"
+ld -o "$TMP/flags-through-syscall" "$TMP/flags-through-syscall.o"
+rc=0
+"$TMP/flags-through-syscall" || rc=$?
+if [ "$rc" -ne 1 ] || ! grep -Fq 'movl $0, %edi' "$TMP/flags-through-syscall.s"; then
+    printf '  FAIL [syscall-preserves-carry] expected exit status 1, got %d\n' "$rc"
+    FAIL=$((FAIL + 1))
+fi
+
+cat > "$TMP/flags-through-adox.s" <<'EOF'
+.text
+.globl _start
+_start:
+    movl $2147483647, %eax
+    addl $1, %eax
+    movl $0, %edx
+    movl $1, %ecx
+    adoxl %ecx, %edx
+    testl %eax, %eax
+    movl %edx, %edi
+    movl $60, %eax
+    syscall
+EOF
+expect_clean "p001-preserves-overflow-for-adox" "$TMP/flags-through-adox.s" "--fix"
+if ! grep -Fq 'movl $0, %edx' "$TMP/flags-through-adox.s"; then
+    printf '  FAIL [adox-keeps-flag-preserving-move]\n'
+    FAIL=$((FAIL + 1))
+fi
+if grep -qw adx /proc/cpuinfo; then
+    as --fatal-warnings -o "$TMP/flags-through-adox.o" "$TMP/flags-through-adox.s"
+    ld -o "$TMP/flags-through-adox" "$TMP/flags-through-adox.o"
+    rc=0
+    "$TMP/flags-through-adox" || rc=$?
+    if [ "$rc" -ne 2 ]; then
+        printf '  FAIL [adox-consumes-overflow] expected exit status 2, got %d\n' "$rc"
+        FAIL=$((FAIL + 1))
+    fi
+fi
+
+cat > "$TMP/flags-through-fcmov.s" <<'EOF'
+.text
+.globl _start
+_start:
+    subq $8, %rsp
+    fld1
+    fldz
+    stc
+    movl $0, %edi
+    fcmovb %st(1), %st
+    testl %eax, %eax
+    fistpl (%rsp)
+    movl (%rsp), %edi
+    addq $8, %rsp
+    movl $60, %eax
+    syscall
+EOF
+expect_clean "p001-preserves-carry-for-x87-fcmov" "$TMP/flags-through-fcmov.s" "--fix"
+as --fatal-warnings -o "$TMP/flags-through-fcmov.o" "$TMP/flags-through-fcmov.s"
+ld -o "$TMP/flags-through-fcmov" "$TMP/flags-through-fcmov.o"
+rc=0
+"$TMP/flags-through-fcmov" || rc=$?
+if [ "$rc" -ne 1 ] || ! grep -Fq 'movl $0, %edi' "$TMP/flags-through-fcmov.s"; then
+    printf '  FAIL [x87-fcmov-consumes-carry] expected exit status 1, got %d\n' "$rc"
+    FAIL=$((FAIL + 1))
+fi
+
+cat > "$TMP/narrow-reassemble.s" <<'EOF'
+.section .bss
+packed_address_target: .space 32
+.text
+.globl asff_narrow_reassemble
+asff_narrow_reassemble:
+    leaq packed_address_target(%rip), %rax
+    movl %eax, %edx
+    shrq $32, %rax
+    shlq $32, %rax
+    orq  %rdx, %rax
+    movq (%rax), %rax
+    ret
+EOF
+expect_clean "narrow-copy-reassembled-with-full-address" "$TMP/narrow-reassemble.s"
+
+cat > "$TMP/narrow-branch.s" <<'EOF'
+.section .bss
+narrow_branch_target: .space 32
+.text
+.globl asff_narrow_branch
+asff_narrow_branch:
+    leaq narrow_branch_target(%rip), %rax
+    movl %eax, %edx
+    testl %esi, %esi
+    jne .Laccess
+    ret
+.Laccess:
+    movq %rdx, %rcx
+    leaq 8(%rcx), %rcx
+    movq (%rcx), %rax
+    ret
+EOF
+expect_rule "narrow-copy-dereferenced-after-branch" "M011" "$TMP/narrow-branch.s"
+sed '/    movq %rdx, %rcx/a\    movq %rax, %rcx' "$TMP/narrow-branch.s" > "$TMP/narrow-overwritten.s"
+expect_clean "full-width-overwrite-clears-narrow-copy-state" "$TMP/narrow-overwritten.s"
+
+cat > "$TMP/narrow-indirect.s" <<'EOF'
+.text
+.globl asff_narrow_indirect
+asff_narrow_indirect:
+    leaq .Lcallee(%rip), %rax
+    movl %eax, %edi
+    jmp *%rdi
+.Lcallee:
+    ret
+EOF
+expect_rule "narrow-copy-used-for-indirect-jump" "M011" "$TMP/narrow-indirect.s"
+
+cat > "$TMP/narrow-index.s" <<'EOF'
+.section .bss
+narrow_index_target: .space 32
+.text
+.globl asff_narrow_index
+asff_narrow_index:
+    leaq narrow_index_target(%rip), %rax
+    movl %eax, %edx
+    movzbl (%rsi,%rdx), %eax
+    ret
+EOF
+expect_clean "narrow-copy-used-as-integer-index" "$TMP/narrow-index.s"
+
+cat > "$TMP/narrow-stack-pointer.s" <<'EOF'
+.text
+.globl asff_narrow_stack_pointer
+asff_narrow_stack_pointer:
+    leaq (%rsp), %rax
+    movl %eax, %esp
+    ret
+EOF
+expect_rule "narrow-copy-written-to-stack-pointer" "M011" "$TMP/narrow-stack-pointer.s"
+
+cat > "$TMP/narrow-join.s" <<'EOF'
+.section .bss
+narrow_join_table: .space 32
+.text
+.globl asff_narrow_join
+asff_narrow_join:
+    leaq narrow_join_table(%rip), %rax
+    movl %eax, %edx
+    testl %edi, %edi
+    jne .Ljoin
+    movq %rax, %rdx
+.Ljoin:
+    movq (%rdx), %rax
+    ret
+EOF
+# At an unresolved join, an incoming full-width value prevents a definite finding.
+expect_clean "narrow-copy-mixed-join-is-inconclusive" "$TMP/narrow-join.s"
+
+cat > "$TMP/unsuffixed-mov.s" <<'EOF'
+.text
+.globl asff_unsuffixed_mov
+asff_unsuffixed_mov:
+    subq $24, %rsp
+    mov  %rax, 4(%rsp)
+    movl 8(%rsp), %eax
+    addq $24, %rsp
+    ret
+EOF
+expect_clean "unsuffixed-mov-initializes-both-stack-slots" "$TMP/unsuffixed-mov.s"
+sed 's/%rax, 4(%rsp)/%rax, 20(%rsp)/' "$TMP/unsuffixed-mov.s" > "$TMP/unsuffixed-mov-oob.s"
+expect_rule "unsuffixed-mov-detects-return-address-overlap" "M002" "$TMP/unsuffixed-mov-oob.s"
+
+cat > "$TMP/unsuffixed-mov-load.s" <<'EOF'
+.text
+.globl asff_unsuffixed_mov_load
+asff_unsuffixed_mov_load:
+    subq $24, %rsp
+    movl %eax, 4(%rsp)
+    movl %edx, 8(%rsp)
+    mov  4(%rsp), %rax
+    addq $24, %rsp
+    ret
+EOF
+expect_clean "unsuffixed-load-uses-register-width" "$TMP/unsuffixed-mov-load.s"
+
+cat > "$TMP/m007-copy.s" <<'EOF'
+.text
+.globl asff_m007_copy
+asff_m007_copy:
+    subq $40, %rsp
+    movq $1, (%rsp)
+    movq 8(%rsp), %rcx
+    movups 16(%rsp), %xmm2
+    movb %al, (%rdi)
+    movq %rcx, 8(%rdi)
+    movaps %xmm2, 16(%rdi)
+    addq $40, %rsp
+    ret
+EOF
+out=$("$ASFF" check "$TMP/m007-copy.s" 2>&1) || :
+if [[ "$out" == *"uninitialized stack bytes copied to memory"* &&
+      "$out" == *"0 error(s), 2 warning(s)"* ]]; then
+    printf "  PASS [m007-raw-copies-still-warn]\n"
+    PASS=$((PASS + 1))
+else
+    printf "  FAIL [m007-raw-copies-still-warn]\n%s\n" "$out"
+    FAIL=$((FAIL + 1))
+fi
+
+sed '/movq %rcx, 8(%rdi)/i\    testl %ecx, %ecx' "$TMP/m007-copy.s" > "$TMP/m007-copy-used.s"
+expect_rule "m007-register-alias-used-as-value" "read from uninitialized stack slot" "$TMP/m007-copy-used.s"
+
+sed 's/8(%rdi)/8(%rcx)/' "$TMP/m007-copy.s" > "$TMP/m007-copy-address.s"
+expect_rule "m007-copy-register-used-as-address" "read from uninitialized stack slot" "$TMP/m007-copy-address.s"
+
+sed '/movq %rcx, 8(%rdi)/i\.Lother_path:' "$TMP/m007-copy.s" > "$TMP/m007-copy-label.s"
+expect_rule "m007-copy-cannot-cross-a-label" "read from uninitialized stack slot" "$TMP/m007-copy-label.s"
+
+sed '/movq %rcx, 8(%rdi)/i\    movq %rsp, %rdi' "$TMP/m007-copy.s" > "$TMP/m007-copy-changed-base.s"
+expect_rule "m007-copy-base-changed-before-store" "read from uninitialized stack slot" "$TMP/m007-copy-changed-base.s"
+
+sed 's/movq 8(%rsp), %rcx/movzbl 8(%rsp), %ecx/; s/movq %rcx, 8(%rdi)/movb %cl, 8(%rdi)/' "$TMP/m007-copy.s" > "$TMP/m007-copy-low-byte.s"
+out=$("$ASFF" check "$TMP/m007-copy-low-byte.s" 2>&1) || :
+if [[ "$out" == *"uninitialized stack bytes copied to memory"* &&
+      "$out" == *"0 error(s), 2 warning(s)"* ]]; then
+    printf "  PASS [m007-zero-extended-low-byte-copy]\n"
+    PASS=$((PASS + 1))
+else
+    printf "  FAIL [m007-zero-extended-low-byte-copy]\n%s\n" "$out"
+    FAIL=$((FAIL + 1))
+fi
+
+sed 's/movb %cl/movb %ch/' "$TMP/m007-copy-low-byte.s" > "$TMP/m007-copy-high-byte.s"
+expect_rule "m007-zero-extended-high-byte-is-not-a-copy" "read from uninitialized stack slot" "$TMP/m007-copy-high-byte.s"
+
+sed 's/movb %cl/movl %ecx/' "$TMP/m007-copy-low-byte.s" > "$TMP/m007-copy-expanded.s"
+expect_rule "m007-zero-extended-wider-store-is-not-a-byte-copy" "read from uninitialized stack slot" "$TMP/m007-copy-expanded.s"
+
+cat > "$TMP/m007-stack-copy.s" <<'EOF'
+.text
+.globl asff_m007_stack_copy
+asff_m007_stack_copy:
+    subq $40, %rsp
+    movq $1, 16(%rsp)
+    movq 8(%rsp), %rcx
+    # Preserve the state of the bytes through the store.
+    movq %rcx, 16(%rsp)
+    cmpq $0, 16(%rsp)
+    addq $40, %rsp
+    ret
+EOF
+out=$("$ASFF" check "$TMP/m007-stack-copy.s" 2>&1) || :
+if [[ "$out" == *"uninitialized stack bytes copied to memory"* &&
+      "$out" == *"read from uninitialized stack slot"* &&
+      "$out" == *"1 error(s), 1 warning(s)"* ]]; then
+    printf "  PASS [m007-stack-copy-preserves-uninitialized-state]\n"
+    PASS=$((PASS + 1))
+else
+    printf "  FAIL [m007-stack-copy-preserves-uninitialized-state]\n%s\n" "$out"
+    FAIL=$((FAIL + 1))
+fi
+
+cat > "$TMP/m007-copy-diamond.s" <<'EOF'
+.text
+.globl asff_m007_copy_diamond
+asff_m007_copy_diamond:
+    subq $24, %rsp
+    movq 8(%rsp), %rcx
+    testl %esi, %esi
+    je .Lzero
+    movq (%rdi), %rax
+    jmp .Ljoin
+.Lzero:
+    xorl %eax, %eax
+.Ljoin:
+    movq %rcx, 8(%rdi)
+    addq $24, %rsp
+    ret
+EOF
+out=$("$ASFF" check "$TMP/m007-copy-diamond.s" 2>&1) || :
+if [[ "$out" == *"uninitialized stack bytes copied to memory"* &&
+      "$out" == *"0 error(s), 1 warning(s)"* ]]; then
+    printf "  PASS [m007-both-branch-arms-copy]\n"
+    PASS=$((PASS + 1))
+else
+    printf "  FAIL [m007-both-branch-arms-copy]\n%s\n" "$out"
+    FAIL=$((FAIL + 1))
+fi
+
+sed '/^\.Ljoin:/i\    testl %ecx, %ecx' "$TMP/m007-copy-diamond.s" > "$TMP/m007-branch-value-use.s"
+expect_rule "m007-taken-branch-uses-value" "read from uninitialized stack slot" "$TMP/m007-branch-value-use.s"
+sed '/jmp .Ljoin/i\    testl %ecx, %ecx' "$TMP/m007-copy-diamond.s" > "$TMP/m007-fallthrough-value-use.s"
+expect_rule "m007-fallthrough-branch-uses-value" "read from uninitialized stack slot" "$TMP/m007-fallthrough-value-use.s"
+sed 's/%rcx, 8(%rdi)/%rcx, 16(%rsp)/' "$TMP/m007-copy-diamond.s" > "$TMP/m007-branch-stack-copy.s"
+expect_rule "m007-branch-stack-copy-remains-unproven" "read from uninitialized stack slot" "$TMP/m007-branch-stack-copy.s"
+
+cat > "$TMP/m007-post-copy-use.s" <<'EOF'
+.text
+.globl asff_m007_post_copy_use
+asff_m007_post_copy_use:
+    subq $24, %rsp
+    movq 8(%rsp), %rcx
+    movq %rcx, (%rdi)
+    movl %esi, %eax
+    cmpb $1, %cl
+    addq $24, %rsp
+    ret
+EOF
+expect_rule "m007-copy-followed-by-value-read" "read from uninitialized stack slot" "$TMP/m007-post-copy-use.s"
+
+sed 's/cmpb \$1, %cl/movq (%rcx), %rcx/' "$TMP/m007-post-copy-use.s" > "$TMP/m007-post-copy-address.s"
+expect_rule "m007-copy-followed-by-address-read" "read from uninitialized stack slot" "$TMP/m007-post-copy-address.s"
+
+sed '/cmpb/i\    xorl %ecx, %ecx' "$TMP/m007-post-copy-use.s" > "$TMP/m007-post-copy-overwrite.s"
+out=$("$ASFF" check "$TMP/m007-post-copy-overwrite.s" 2>&1) || :
+if [[ "$out" == *"uninitialized stack bytes copied to memory"* &&
+      "$out" == *"0 error(s), 1 warning(s)"* ]]; then
+    printf "  PASS [m007-register-defined-before-later-use]\n"
+    PASS=$((PASS + 1))
+else
+    printf "  FAIL [m007-register-defined-before-later-use]\n%s\n" "$out"
+    FAIL=$((FAIL + 1))
+fi
+
+cat > "$TMP/m001-spill.s" <<'EOF'
+.text
+.globl asff_spill_return
+asff_spill_return:
+    leaq -8(%rsp), %rcx
+    movq %rcx, -16(%rsp)
+    movq -16(%rsp), %rax
+    ret
+EOF
+expect_rule "m001-stack-address-spilled-and-reloaded" "M001" "$TMP/m001-spill.s"
+sed 's/movq /mov /g' "$TMP/m001-spill.s" > "$TMP/m001-spill-unsuffixed.s"
+expect_rule "m001-unsuffixed-qword-spill" "M001" "$TMP/m001-spill-unsuffixed.s"
+sed '/movq -16/i\    movq $1, -16(%rsp)' "$TMP/m001-spill.s" > "$TMP/m001-spill-overwritten.s"
+expect_clean "m001-overwritten-spill-is-a-scalar" "$TMP/m001-spill-overwritten.s"
+sed '/movq -16/i\    movb $1, -9(%rsp)' "$TMP/m001-spill.s" > "$TMP/m001-spill-overlapped.s"
+expect_clean "m001-overlapping-write-kills-spill-fact" "$TMP/m001-spill-overlapped.s"
+sed '/movq -16/i\    leaq -16(%rsp), %rdx\n    movq $1, (%rdx)' "$TMP/m001-spill.s" > "$TMP/m001-spill-indirect.s"
+expect_clean "m001-stack-alias-write-kills-spill-fact" "$TMP/m001-spill-indirect.s"
+
+cat > "$TMP/m001-void.s" <<'EOF'
+.text
+.globl asff_void_scratch
+asff_void_scratch:
+    .cfi_startproc # asff: returns-void
+    leaq -8(%rsp), %rax
+    ret
+    .cfi_endproc
+EOF
+expect_clean "m001-explicit-void-return" "$TMP/m001-void.s"
+sed 's/returns-void/returns-void-placeholder/' "$TMP/m001-void.s" > "$TMP/m001-void-unknown.s"
+expect_rule "m001-unrecognized-return-comment" "M001" "$TMP/m001-void-unknown.s"
+sed '/^    ret/i\    std' "$TMP/m001-void.s" > "$TMP/m001-void-df.s"
+expect_rule "m001-void-annotation-preserves-m008" "M008" "$TMP/m001-void-df.s"
+
+cat "$TMP/m001-void.s" "$TMP/m001-spill.s" > "$TMP/m001-void-scope.s"
+expect_rule "m001-void-annotation-stays-in-function" "M001" "$TMP/m001-void-scope.s"
 
 echo "=== Result: $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

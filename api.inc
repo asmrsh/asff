@@ -31,5 +31,17 @@
 .extern asff_ignore_load_dir         # in: rdi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
 .extern asff_ignore_match            # in: rdi, rsi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
 .extern asff_regex_match             # in: rdi, rsi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_perf_reg_to_32          # in: rdi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_perf_is_gpr64           # in: none | clobber: rsi | ret: void
+.extern asff_perf_is_gpr32           # in: none | clobber: rsi | ret: void
+.extern asff_perf_is_gpr16           # in: none | clobber: rsi | ret: void
+.extern asff_perf_is_gpr8            # in: none | clobber: rsi | ret: void
+.extern asff_perf_is_imm_zero        # in: none | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_perf_pow2_shift         # in: rsi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_perf_extract_zero_lea_base  # in: rdi, rsi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_perf_flags_live         # in: rdi, rsi | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_perf_next_label_matches  # in: rdi, rsi, rdx | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_perf_check_insn         # in: rdi, rsi, rdx, rcx | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
+.extern asff_fix_file                # in: rdi, rsi, rdx, rcx, r8, r9 | clobber: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11 | ret: rax
 
 .endif

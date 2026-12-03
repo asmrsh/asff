@@ -10,7 +10,7 @@
 #   M008  Direction flag (`std`) left set across `call` or `ret` (reverse memory corruption)
 #   M009  Static buffer out-of-bounds access (.bss/.data/.rodata, bounded ptr, rep, syscall)
 #   M010  Stack pointer escapes into global memory (lifetime violation / dangling after return)
-#   M011  32-bit operation truncates 64-bit pointer (chops upper 32 address bits)
+#   M011  In-place pointer truncation or address formed from a narrowed pointer copy
 #   M012  Runtime W^X violation (`mmap`/`mprotect` with `PROT_WRITE | PROT_EXEC`)
 
 .include "std/mem.inc"
@@ -18,7 +18,7 @@
 
 .section .rodata
 msg_m001: .asciz ": \033[31mM001\033[0m dangling stack pointer returned in `%rax` (use-after-return)\n"
-msg_m002_rz: .asciz ": \033[31mM002\033[0m stack red-zone access below `%rsp` (corrupted by calls/signals)\n"
+msg_m002_rz: .asciz ": \033[31mM002\033[0m stack access outside the 128-byte red zone or reload of a slot clobbered by a call\n"
 msg_m002_oob: .asciz ": \033[31mM002\033[0m stack out-of-bounds write past allocated frame (overwrites saved regs / return address)\n"
 msg_m003: .asciz ": \033[31mM003\033[0m write to immutable `.rodata`/`.text` memory (guaranteed SIGSEGV)\n"
 msg_m004: .asciz ": \033[31mM004\033[0m null pointer dereference (register is known zero/NULL)\n"
@@ -26,6 +26,7 @@ msg_m005_uaf: .asciz ": \033[31mM005\033[0m use-after-free: dereferencing pointe
 msg_m005_df: .asciz ": \033[31mM005\033[0m double-free: `munmap` called on already-freed pointer\n"
 msg_m006: .asciz ": \033[31mM006\033[0m unchecked syscall return pointer dereference (must check for `-errno` / `MAP_FAILED`)\n"
 msg_m007: .asciz ": \033[31mM007\033[0m read from uninitialized stack slot (write or initialize before reading)\n"
+msg_m007_copy: .asciz ": \033[33mM007\033[0m uninitialized stack bytes copied to memory (possibly padding or inactive payload)\n"
 msg_m008: .asciz ": \033[31mM008\033[0m direction flag (`std`) not cleared with `cld` before `call`/`ret`\n"
 msg_m009_sym: .asciz ": \033[31mM009\033[0m static buffer out-of-bounds access on global symbol\n"
 msg_m009_ptr: .asciz ": \033[31mM009\033[0m static buffer out-of-bounds access via bounded pointer\n"
@@ -33,15 +34,54 @@ msg_m009_rep: .asciz ": \033[31mM009\033[0m static buffer overflow in string ins
 msg_m009_sys: .asciz ": \033[31mM009\033[0m static syscall buffer overflow (`%rdx` length exceeds `%rsi` buffer capacity)\n"
 msg_m010: .asciz ": \033[31mM010\033[0m stack pointer escapes into global memory (dangling pointer after return)\n"
 msg_m011: .asciz ": \033[31mM011\033[0m 32-bit operation truncates 64-bit pointer (chops upper 32 address bits)\n"
+msg_m011_use: .asciz ": \033[31mM011\033[0m truncated pointer used as an address\n"
 msg_m012: .asciz ": \033[31mM012\033[0m runtime W^X violation: `mmap`/`mprotect` with `PROT_WRITE | PROT_EXEC`\n"
 
 ms_std:     .asciz "std"
 ms_cld:     .asciz "cld"
 ms_lea:     .asciz "lea"
 ms_cmp:     .asciz "cmp"
+ms_cmpxchg: .asciz "cmpxchg"
+ms_imul:    .asciz "imul"
 ms_test:    .asciz "test"
 ms_mov:     .asciz "mov"
 ms_movl:    .asciz "movl"
+ms_movq:    .asciz "movq"
+ms_movw:    .asciz "movw"
+ms_movb:    .asciz "movb"
+ms_movaps:  .asciz "movaps"
+ms_movups:  .asciz "movups"
+ms_movapd:  .asciz "movapd"
+ms_movupd:  .asciz "movupd"
+ms_movdqa:  .asciz "movdqa"
+ms_movdqu:  .asciz "movdqu"
+ms_movdqa32:.asciz "movdqa32"
+ms_movdqa64:.asciz "movdqa64"
+ms_movdqu8: .asciz "movdqu8"
+ms_movdqu16:.asciz "movdqu16"
+ms_movdqu32:.asciz "movdqu32"
+ms_movdqu64:.asciz "movdqu64"
+ms_vmov:    .asciz "vmov"
+ms_movss:   .asciz "movss"
+ms_movsd:   .asciz "movsd"
+ms_movd:    .asciz "movd"
+.align 8
+mem_move_widths:
+    .quad ms_movaps, 16, ms_movups, 16, ms_movapd, 16, ms_movupd, 16
+    .quad ms_movdqa, 16, ms_movdqu, 16, ms_movss, 4, ms_movsd, 8, ms_movd, 4
+    .quad ms_movdqa32, 16, ms_movdqa64, 16, ms_movdqu8, 16
+    .quad ms_movdqu16, 16, ms_movdqu32, 16, ms_movdqu64, 16
+    .quad 0
+.balign 8
+# Recognized copy operations. Negative widths mark zero-extending loads.
+mem_raw_moves:
+    .quad ms_movq, 8, ms_movl, 4, ms_movw, 2, ms_movb, 1
+    .quad ms_movaps, 16, ms_movups, 16, ms_movapd, 16, ms_movupd, 16
+    .quad ms_movdqa, 16, ms_movdqu, 16
+    .quad ms_movzbl, -1, ms_movzwl, -2
+    .quad 0
+ms_movzbl:  .asciz "movzbl"
+ms_movzwl:  .asciz "movzwl"
 ms_movzb:   .asciz "movzb"
 ms_movsb:   .asciz "movsb"
 ms_movzw:   .asciz "movzw"
@@ -193,26 +233,39 @@ mem_op_tmp:         .space 32
 
 # Per-function memory safety state
 mem_stack_ptr_mask: .space 8        # M001/M010: regs pointing into stack frame
+# Aligned eight-byte pointer spills in [-128, 384) relative to %rsp.
+mem_stack_ptr_slots: .space 8
+.globl asff_mem_returns_void
+asff_mem_returns_void: .space 8
 mem_ro_ptr_mask:    .space 8        # M003: regs pointing into .rodata/.text
 mem_null_mask:      .space 8        # M004: regs known to be 0 / NULL
 mem_freed_mask:     .space 8        # M005: regs pointing to munmap-ed memory
 mem_unchecked_mask: .space 8        # M006: regs holding unchecked syscall return
 mem_ptr_mask:       .space 8        # M011: regs holding known 64-bit pointers
+.globl asff_mem_narrow_mask
+asff_mem_narrow_mask:
+mem_narrow_mask:    .space 8        # Copies containing only the low 32 bits of a pointer
+.globl asff_mem_slot_init
+asff_mem_slot_init:
 mem_slot_init:      .space 8        # M007: bit k = 8*k(%rsp) initialized
 mem_df_set:         .space 8        # M008: direction flag (std) currently set
 mem_reg_imm:        .space 128      # 16 * 8 bytes: known constant immediate per reg (-1 = unknown)
 mem_reg_cap:        .space 128      # 16 * 8 bytes: known remaining buffer bytes per reg (-1 = unknown)
 mem_rdi_alias:      .space 8        # Last reg copied into %rdi (-1 = none)
+.globl asff_mem_dyn_rsp
+asff_mem_dyn_rsp:
 mem_dyn_rsp:        .space 8        # 1 if %rsp was dynamically adjusted (VLA/alloca)
 
-# Snapshot state for multi-exit functions
-mem_snap_slot_init: .space 8
-mem_snap_stack_ptr: .space 8
-mem_snap_ro_ptr:    .space 8
-mem_snap_freed:     .space 8
-mem_snap_ptr:       .space 8
-mem_snap_df:        .space 8
-mem_snap_cap:       .space 128
+# One bit per eight-byte red-zone slot, relative to the current %rsp.
+mem_redzone_written:   .space 8
+mem_redzone_clobbered: .space 8
+
+# Scheduled byte-copy stores, keyed by physical line modulo the lookahead.
+.equ MEM_COPY_WINDOW, 16
+.equ MEM_COPY_BRANCH_WINDOW, 64
+mem_copy_stack_stores: .space MEM_COPY_WINDOW * 8
+mem_copy_line:      .space 512
+mem_copy_stmt:      .space 64 + 192 + 192
 
 .text
 
@@ -288,7 +341,7 @@ asff_mem_reg_id:
     testq %rsi, %rsi
     jz    .Lmri_none
     movq  %r12, %rdi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   6f
     addq  $16, %rbx
@@ -553,7 +606,7 @@ asff_mem_parse_op:
     # Check %rip
     leaq  mem_op_tmp(%rip), %rdi
     leaq  ms_rip(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    44f
     movq  $1, mem_op_is_rip(%rip)
@@ -624,6 +677,34 @@ asff_mem_parse_op:
     popq  %rbx
     ret
 
+# Parse a plain displacement(%rsp) from the LEA source.
+# rdi = operand, rax = displacement, edx = success.
+.globl asff_mem_rsp_displacement
+asff_mem_rsp_displacement:
+    movq  %rdi, %rsi
+.Lrsp_disp_scan:
+    cmpb  $0, (%rsi)
+    je    .Lrsp_disp_fail
+    cmpb  $'(', (%rsi)
+    je    .Lrsp_disp_suffix
+    incq  %rsi
+    jmp   .Lrsp_disp_scan
+.Lrsp_disp_suffix:
+    cmpl  $0x73722528, (%rsi)  # "(%rs"
+    jne   .Lrsp_disp_fail
+    cmpw  $0x2970, 4(%rsi)    # "p)"
+    jne   .Lrsp_disp_fail
+    cmpb  $0, 6(%rsi)
+    jne   .Lrsp_disp_fail
+    cmpq  %rdi, %rsi
+    jne   asff_mem_parse_s64
+    xorl  %eax, %eax
+    movl  $1, %edx
+    ret
+.Lrsp_disp_fail:
+    xorl  %edx, %edx
+    ret
+
 # ============================================================================
 # Helper: find symbol %rdi in mem_sym_names -> eax = index (0..cnt-1) or -1
 # ============================================================================
@@ -641,7 +722,7 @@ asff_mem_find_sym:
     leaq  mem_sym_names(%rip), %rsi
     addq  %rax, %rsi
     movq  %r12, %rdi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   3f
     incq  %rbx
@@ -658,41 +739,98 @@ asff_mem_find_sym:
     ret
 
 # ============================================================================
-# Helper: determine memory access width (1/2/4/8) from asff_saf_mnem
+# Helper: determine memory access width in bytes from asff_saf_mnem
 #   edi = is_write (0=read, 1=write) -> eax = width
 # ============================================================================
 asff_mem_access_width:
     pushq %rbx
     movl  %edi, %ebx
+    cmpl  $0x00766f6d, asff_saf_mnem(%rip) # "mov" without a size suffix
+    je    .Lmaw_mov_register
     testl %ebx, %ebx
     jnz   10f
     # Read side of zero/sign-extending moves uses source width
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_movzb(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   .Lmaw_1
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_movsb(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   .Lmaw_1
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_movzw(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   .Lmaw_2
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_movsw(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   .Lmaw_2
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_movsl(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   .Lmaw_4
 10:
+    leaq  mem_move_widths(%rip), %rbx
+.Lmaw_move:
+    movq  (%rbx), %rsi
+    testq %rsi, %rsi
+    jz    .Lmaw_suffix
+    leaq  asff_saf_mnem(%rip), %rdi
+    cmpb  $'v', (%rdi)
+    jne   .Lmaw_move_cmp
+    incq  %rdi
+.Lmaw_move_cmp:
+    call  asff_scan_streq
+    testl %eax, %eax
+    jnz   .Lmaw_move_hit
+    addq  $16, %rbx
+    jmp   .Lmaw_move
+.Lmaw_move_hit:
+    movl  8(%rbx), %eax
+    cmpl  $16, %eax
+    jne   .Lmaw_move_done
+    cmpl  $0x6d6d7925, asff_saf_op1(%rip)  # %ymm
+    je    .Lmaw_32
+    cmpl  $0x6d6d7925, asff_saf_op2(%rip)
+    je    .Lmaw_32
+    cmpl  $0x6d6d7a25, asff_saf_op1(%rip)  # %zmm
+    je    .Lmaw_64
+    cmpl  $0x6d6d7a25, asff_saf_op2(%rip)
+    jne   .Lmaw_move_done
+.Lmaw_64:
+    movl  $64, %eax
+    jmp   .Lmaw_move_done
+.Lmaw_32:
+    movl  $32, %eax
+.Lmaw_move_done:
+    popq  %rbx
+    ret
+.Lmaw_mov_register:
+    # GAS derives an unsuffixed MOV's access size from the register operand.
+    testl %ebx, %ebx
+    leaq  asff_saf_op2(%rip), %rbx
+    leaq  asff_saf_op1(%rip), %rax
+    cmovneq %rax, %rbx
+    movq  %rbx, %rdi
+    call  asff_perf_is_gpr64
+    testl %eax, %eax
+    jnz   .Lmaw_8
+    movq  %rbx, %rdi
+    call  asff_perf_is_gpr32
+    testl %eax, %eax
+    jnz   .Lmaw_4
+    movq  %rbx, %rdi
+    call  asff_perf_is_gpr16
+    testl %eax, %eax
+    jnz   .Lmaw_2
+    jmp   .Lmaw_1
+.Lmaw_suffix:
     leaq  asff_saf_mnem(%rip), %rdi
     call  std_strlen
     testq %rax, %rax
@@ -797,6 +935,7 @@ asff_mem_clear_reg:
     andq  %rax, mem_freed_mask(%rip)
     andq  %rax, mem_unchecked_mask(%rip)
     andq  %rax, mem_ptr_mask(%rip)
+    andq  %rax, mem_narrow_mask(%rip)
     movslq %edi, %rdx
     leaq  mem_reg_imm(%rip), %rax
     movq  $-1, (%rax,%rdx,8)
@@ -809,6 +948,20 @@ asff_mem_clear_reg:
 2:
     movq  $-1, mem_rdi_alias(%rip)
 3:
+    ret
+
+# A pointer-derived scalar is valid until used as an address.
+# rdi = register bit, esi = suppress. Forget a reported use to avoid repeats.
+asff_mem_check_narrow:
+    testq %rdi, mem_narrow_mask(%rip)
+    jz    .Lmn_done
+    testl %esi, %esi
+    jnz   .Lmn_done
+    notq  %rdi
+    andq  %rdi, mem_narrow_mask(%rip)
+    leaq  msg_m011_use(%rip), %rdi
+    jmp   asff_saf_err
+.Lmn_done:
     ret
 
 # ============================================================================
@@ -824,6 +977,9 @@ asff_mem_check_reg_ptr:
     shlq  %cl, %rbx           # rbx = 1 << reg_id
     movl  %esi, %r12d         # r12d = is_write
     movl  %edx, %r13d         # r13d = suppress
+    movq  %rbx, %rdi
+    movl  %r13d, %esi
+    call  asff_mem_check_narrow
 
     # M004: null pointer
     testq %rbx, mem_null_mask(%rip)
@@ -885,12 +1041,16 @@ asff_mem_check_deref:
     cmpq  $0, mem_op_valid(%rip)
     je    .Lmcd_done
 
+    testl %ebx, %ebx
+    jz    1f
+    call  asff_mem_stack_ptr_store
+1:
     # 1) RIP-relative symbol checks: M003 (.rodata/.text write) & M009 (static symbol bounds)
     cmpq  $0, mem_op_is_rip(%rip)
     je    10f
     leaq  mem_op_sym(%rip), %rdi
     call  asff_mem_find_sym
-    cmpl  $0, %eax
+    testl %eax, %eax
     jl    .Lmcd_done
     movslq %eax, %r13         # r13 = sym index
 
@@ -909,13 +1069,13 @@ asff_mem_check_deref:
     # M009: static buffer out-of-bounds on symbol with known size > 0
     leaq  mem_sym_size(%rip), %rcx
     movq  (%rcx,%r13,8), %r13 # r13 = sym_size
-    cmpq  $0, %r13
+    testq %r13, %r13
     jle   .Lmcd_done
     movl  %ebx, %edi
     call  asff_mem_access_width
     movslq %eax, %rdx         # rdx = access_width
     movq  mem_op_disp(%rip), %rax
-    cmpq  $0, %rax
+    testq %rax, %rax
     jl    6f
     addq  %rdx, %rax
     cmpq  %r13, %rax
@@ -930,13 +1090,24 @@ asff_mem_check_deref:
 10:
     # Register-base checks
     movq  mem_op_base(%rip), %rcx
-    cmpq  $0, %rcx
+    testq %rcx, %rcx
     jl    .Lmcd_done
 
     # Compute bit = 1 << base
     movq  $1, %rdx
     shlq  %cl, %rdx
 
+    # An index may intentionally contain integer address bits. Check the base.
+    testq %rdx, mem_narrow_mask(%rip)
+    jz    .Lmcd_check_null
+    pushq %rcx
+    pushq %rdx
+    movq  %rdx, %rdi
+    movl  %r12d, %esi
+    call  asff_mem_check_narrow
+    popq  %rdx
+    popq  %rcx
+.Lmcd_check_null:
     # 2) M004: Null pointer dereference (when base is NULL and no index reg)
     cmpq  $-1, mem_op_idx(%rip)
     jne   20f
@@ -1009,14 +1180,19 @@ asff_mem_check_deref:
     jne   .Lmcd_done
     leaq  mem_reg_cap(%rip), %rax
     movq  (%rax,%rcx,8), %r13 # r13 = remaining capacity
-    cmpq  $0, %r13
+    testq %r13, %r13
     jl    .Lmcd_done
     movl  %ebx, %edi
     call  asff_mem_access_width
     movslq %eax, %rdx
     movq  mem_op_disp(%rip), %rax
-    cmpq  $0, %rax
-    jl    46f
+    testq %rax, %rax
+    jge   451f
+    movq  mem_op_base(%rip), %rcx
+    btq   %rcx, mem_stack_ptr_mask(%rip)
+    jc    .Lmcd_done
+    jmp   46f
+451:
     addq  %rdx, %rax
     cmpq  %r13, %rax
     jle   .Lmcd_done
@@ -1047,9 +1223,45 @@ asff_mem_check_deref:
 
     movq  mem_op_disp(%rip), %rax
 
-    # M002a: Red-zone access (disp < 0 below %rsp)
-    cmpq  $0, %rax
+    # SysV reserves 128 bytes below %rsp, including across signal delivery.
+    # A nested call may overwrite values that were kept there.
+    testq %rax, %rax
     jge   62f
+    cmpq  $-128, %rax
+    jl    .Lredzone_error
+    movl  %ebx, %edi
+    call  asff_mem_access_width
+    movq  mem_op_disp(%rip), %rdi
+    movslq %eax, %rsi
+    addq  %rdi, %rsi
+    testq %rsi, %rsi
+    jle   .Lredzone_mask
+    testl %ebx, %ebx
+    jz    .Lredzone_trim
+    cmpq  $0, asff_saf_stack_unknown(%rip)
+    jne   .Lredzone_trim
+    cmpq  $0, mem_dyn_rsp(%rip)
+    jne   .Lredzone_trim
+    movq  asff_saf_sp_delta(%rip), %rdx
+    negq  %rdx
+    cmpq  %rdx, %rsi
+    jg    .Lstack_write_oob
+.Lredzone_trim:
+    xorl  %esi, %esi
+.Lredzone_mask:
+    addq  $128, %rdi
+    addq  $128, %rsi
+    call  asff_mem_slot_mask
+    testl %ebx, %ebx
+    jz    .Lredzone_read
+    orq   %rax, mem_redzone_written(%rip)
+    notq  %rax
+    andq  %rax, mem_redzone_clobbered(%rip)
+    jmp   .Lmcd_done
+.Lredzone_read:
+    testq %rax, mem_redzone_clobbered(%rip)
+    jz    .Lmcd_done
+.Lredzone_error:
     testl %r12d, %r12d
     jnz   .Lmcd_done
     leaq  msg_m002_rz(%rip), %rdi
@@ -1057,12 +1269,14 @@ asff_mem_check_deref:
     jmp   .Lmcd_done
 
 62:
+    cmpq  $0, asff_saf_stack_unknown(%rip)
+    jne   .Lmcd_done
     # Skip static frame bounds / slot tracking if %rsp was dynamically adjusted (alloca/VLA)
     cmpq  $0, mem_dyn_rsp(%rip)
     jne   .Lmcd_done
     # Compute frame_size = -asff_saf_sp_delta (only when sp_delta <= 0)
     movq  asff_saf_sp_delta(%rip), %r13
-    cmpq  $0, %r13
+    testq %r13, %r13
     jg    .Lmcd_done
     negq  %r13                # r13 = frame_size >= 0
 
@@ -1078,36 +1292,65 @@ asff_mem_check_deref:
     leaq  (%rax,%rdx,1), %rcx
     cmpq  %r13, %rcx
     jle   63f
+.Lstack_write_oob:
     testl %r12d, %r12d
     jnz   .Lmcd_done
     leaq  msg_m002_oob(%rip), %rdi
     call  asff_saf_err
     jmp   .Lmcd_done
 63:
-    # Mark slot (disp / 8) initialized in mem_slot_init
-    shrq  $3, %rax
-    cmpq  $64, %rax
-    jge   .Lmcd_done
-    movq  %rax, %rcx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
-    orq   %rdx, mem_slot_init(%rip)
+    # Update every tracked slot touched by the store, including SIMD stores.
+    movq  %rax, %rdi
+    movq  %rcx, %rsi
+    call  asff_mem_slot_mask
+    movq  asff_saf_next_line(%rip), %rdx
+    testq %rdx, %rdx
+    jz    .Lmcd_init_store
+    movq  asff_saf_lineno(%rip), %rcx
+    andl  $(MEM_COPY_WINDOW - 1), %ecx
+    leaq  mem_copy_stack_stores(%rip), %rdi
+    cmpq  %rdx, (%rdi,%rcx,8)
+    jne   .Lmcd_init_store
+    movq  $0, (%rdi,%rcx,8)
+    notq  %rax
+    andq  %rax, mem_slot_init(%rip)
+    jmp   .Lmcd_done
+.Lmcd_init_store:
+    orq   %rax, mem_slot_init(%rip)
     jmp   .Lmcd_done
 
 65:
-    # READ from disp(%rsp):
-    # M007: if 0 <= disp < frame_size and slot (disp/8) is uninitialized!
+    # Only examine the portion of the read within the tracked frame.
     cmpq  %r13, %rax
     jge   .Lmcd_done
-    shrq  $3, %rax
-    cmpq  $64, %rax
-    jge   .Lmcd_done
-    movq  %rax, %rcx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
-    testq %rdx, mem_slot_init(%rip)
+    xorl  %edi, %edi
+    call  asff_mem_access_width
+    movq  mem_op_disp(%rip), %rdi
+    movslq %eax, %rsi
+    addq  %rdi, %rsi
+    cmpq  %r13, %rsi
+    cmovgq %r13, %rsi
+    call  asff_mem_slot_mask
+    # A partially initialized range may be an aggregate copy with padding.
+    testq %rax, %rax
+    jz    .Lmcd_done
+    testq %rax, mem_slot_init(%rip)
     jnz   .Lmcd_done
-    orq   %rdx, mem_slot_init(%rip)
+    pushq %rax
+    call  asff_mem_local_byte_copy
+    popq  %rcx
+    testl %eax, %eax
+    jz    .Lmcd_uninit_value
+    cmpl  $2, %eax
+    je    .Lmcd_report_uninit_value
+    testl %r12d, %r12d
+    jnz   .Lmcd_done
+    leaq  msg_m007_copy(%rip), %rdi
+    call  asff_saf_warn
+    jmp   .Lmcd_done
+.Lmcd_uninit_value:
+    orq   %rcx, mem_slot_init(%rip)  # Avoid repeating the same value-read error.
+.Lmcd_report_uninit_value:
     testl %r12d, %r12d
     jnz   .Lmcd_done
     leaq  msg_m007(%rip), %rdi
@@ -1117,6 +1360,742 @@ asff_mem_check_deref:
     popq  %r13
     popq  %r12
     popq  %rbx
+    ret
+
+# eax = width for a plain move, negative source width for a zero-extending
+# load, or zero for any other mnemonic.
+asff_mem_raw_move_width:
+    pushq %rbx
+    pushq %r12
+    movq  %rdi, %r12
+    leaq  mem_raw_moves(%rip), %rbx
+.Lraw_move_next:
+    movq  (%rbx), %rsi
+    xorl  %eax, %eax
+    testq %rsi, %rsi
+    jz    .Lraw_move_done
+    movq  %r12, %rdi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jnz   .Lraw_move_match
+    addq  $16, %rbx
+    jmp   .Lraw_move_next
+.Lraw_move_match:
+    movl  8(%rbx), %eax
+.Lraw_move_done:
+    popq  %r12
+    popq  %rbx
+    ret
+
+# rdi = operand, esi = carrier GPR id (-1 for XMM).
+# Check aliases, including uses of a GPR in a memory address.
+asff_mem_copy_uses_carrier:
+    pushq %rbx
+    pushq %r12
+    movq  %rdi, %r12
+    movl  %esi, %ebx
+    testl %ebx, %ebx
+    jns   .Lcopy_uses_gpr
+    leaq  asff_saf_op2(%rip), %rsi
+    call  asff_scan_streq
+    jmp   .Lcopy_uses_done
+.Lcopy_uses_gpr:
+    cmpb  $'*', (%rdi)
+    jne   1f
+    incq  %rdi
+1:
+    call  asff_mem_reg_id
+    cmpl  %eax, %ebx
+    je    .Lcopy_uses_yes
+    movq  %r12, %rdi
+    call  asff_mem_parse_op
+    cmpl  mem_op_base(%rip), %ebx
+    je    .Lcopy_uses_yes
+    xorl  %eax, %eax
+    cmpl  mem_op_idx(%rip), %ebx
+    sete  %al
+    jmp   .Lcopy_uses_done
+.Lcopy_uses_yes:
+    movl  $1, %eax
+.Lcopy_uses_done:
+    popq  %r12
+    popq  %rbx
+    ret
+
+# Read the next physical line into mem_copy_line, trimming leading whitespace
+# and comments. rdi = previous line end, rsi = file end, rax = new end or 0.
+asff_mem_copy_next_line:
+    movq  %rdi, %rdx
+    cmpq  %rsi, %rdx
+    jae   .Lcopy_read_fail
+    incq  %rdx                # skip previous newline
+.Lcopy_read_space:
+    cmpq  %rsi, %rdx
+    jae   .Lcopy_read_fail
+    movzbl (%rdx), %eax
+    cmpb  $' ', %al
+    je    .Lcopy_read_space_next
+    cmpb  $'\t', %al
+    jne   .Lcopy_read_text
+.Lcopy_read_space_next:
+    incq  %rdx
+    jmp   .Lcopy_read_space
+.Lcopy_read_text:
+    leaq  mem_copy_line(%rip), %rdi
+    xorl  %ecx, %ecx
+.Lcopy_read_char:
+    cmpq  %rsi, %rdx
+    jae   .Lcopy_read_parse
+    movzbl (%rdx), %eax
+    cmpb  $'\n', %al
+    je    .Lcopy_read_parse
+    cmpb  $'#', %al
+    je    .Lcopy_read_comment
+    cmpb  $';', %al
+    je    .Lcopy_read_fail
+    cmpb  $'\r', %al
+    je    .Lcopy_read_comment
+    cmpq  $510, %rcx
+    jae   .Lcopy_read_fail
+    movb  %al, (%rdi,%rcx)
+    incq  %rcx
+    incq  %rdx
+    jmp   .Lcopy_read_char
+.Lcopy_read_comment:
+    incq  %rdx
+    cmpq  %rsi, %rdx
+    jae   .Lcopy_read_parse
+    cmpb  $'\n', (%rdx)
+    jne   .Lcopy_read_comment
+.Lcopy_read_parse:
+    movb  $0, (%rdi,%rcx)
+    movq  %rdx, %rax
+    ret
+.Lcopy_read_fail:
+    xorl  %eax, %eax
+    ret
+
+# Classify a complete line: 1 for a standalone .L label, 0 for an
+# instruction or blank, -1 for an unsupported label or directive.
+asff_mem_copy_line_kind:
+    leaq  mem_copy_line(%rip), %rdi
+    movq  %rdi, %rcx
+.Lcopy_kind_scan:
+    movzbl (%rcx), %eax
+    testl %eax, %eax
+    jz    .Lcopy_kind_end
+    cmpb  $':', %al
+    je    .Lcopy_kind_label
+    incq  %rcx
+    jmp   .Lcopy_kind_scan
+.Lcopy_kind_label:
+    cmpw  $0x4c2e, (%rdi)     # ".L"
+    jne   .Lcopy_kind_unsupported
+    incq  %rcx
+.Lcopy_kind_trailing:
+    movzbl (%rcx), %eax
+    incq  %rcx
+    cmpb  $' ', %al
+    je    .Lcopy_kind_trailing
+    cmpb  $'\t', %al
+    je    .Lcopy_kind_trailing
+    testl %eax, %eax
+    jnz   .Lcopy_kind_unsupported
+    movl  $1, %eax
+    ret
+.Lcopy_kind_end:
+    cmpb  $'.', (%rdi)
+    je    .Lcopy_kind_unsupported
+    ret
+.Lcopy_kind_unsupported:
+    movl  $-1, %eax
+    ret
+
+# Resolve mem_copy_stmt operand 1 within the forward line budget: stop
+# at directives or nonlocal labels and require an exact standalone label.
+# rdi = branch line end, rsi = file end, edx = budget.
+# rax = target line end or 0, edx = remaining budget.
+asff_mem_copy_forward_target:
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    movq  %rdi, %r12
+    movq  %rsi, %r13
+    movl  %edx, %r14d
+    cmpw  $0x4c2e, mem_copy_stmt+64(%rip)
+    jne   .Lcopy_target_fail
+    cmpb  $0, mem_copy_stmt+256(%rip)
+    jne   .Lcopy_target_fail
+.Lcopy_target_next:
+    decl  %r14d
+    js    .Lcopy_target_fail
+    movq  %r12, %rdi
+    movq  %r13, %rsi
+    call  asff_mem_copy_next_line
+    testq %rax, %rax
+    jz    .Lcopy_target_fail
+    movq  %rax, %r12
+    call  asff_mem_copy_line_kind
+    testl %eax, %eax
+    js    .Lcopy_target_fail
+    jz    .Lcopy_target_next
+    leaq  mem_copy_stmt+64(%rip), %rsi
+    leaq  mem_copy_line(%rip), %rdi
+.Lcopy_target_match:
+    movzbl (%rsi), %eax
+    testl %eax, %eax
+    jz    .Lcopy_target_colon
+    cmpb  %al, (%rdi)
+    jne   .Lcopy_target_next
+    incq  %rdi
+    incq  %rsi
+    jmp   .Lcopy_target_match
+.Lcopy_target_colon:
+    cmpb  $':', (%rdi)
+    jne   .Lcopy_target_next
+    movq  %r12, %rax
+    movl  %r14d, %edx
+    jmp   .Lcopy_target_done
+.Lcopy_target_fail:
+    xorl  %eax, %eax
+.Lcopy_target_done:
+    popq  %r14
+    popq  %r13
+    popq  %r12
+    ret
+
+# Scalar AT&T suffix accepted by the branch walker.
+asff_mem_copy_scalar_suffix:
+    movl  $1, %eax
+    cmpl  $'b', %edi
+    je    1f
+    cmpl  $'w', %edi
+    je    1f
+    cmpl  $'l', %edi
+    je    1f
+    xorl  %eax, %eax
+    cmpl  $'q', %edi
+    sete  %al
+1:
+    ret
+
+# Inspect explicit uses in the straight-line instructions after a copy.
+# rdi = store line end, rsi = file end, edx = carrier GPR.
+# eax = 1 if the register is consumed as a value/address before it is overwritten.
+asff_mem_copy_value_after_store:
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq  %rdi, %r12
+    movq  %rsi, %r13
+    movl  %edx, %r14d
+    movl  $8, %r15d
+.Lcopy_value_next:
+    decl  %r15d
+    js    .Lcopy_value_unknown
+    movq  %r12, %rdi
+    movq  %r13, %rsi
+    call  asff_mem_copy_next_line
+    testq %rax, %rax
+    jz    .Lcopy_value_unknown
+    movq  %rax, %r12
+    call  asff_mem_copy_line_kind
+    testl %eax, %eax
+    jnz   .Lcopy_value_unknown
+    leaq  mem_copy_line(%rip), %rdi
+    cmpb  $0, (%rdi)
+    je    .Lcopy_value_next
+    leaq  mem_copy_stmt(%rip), %rsi
+    call  asff_saf_split_stmt
+    leaq  mem_copy_stmt(%rip), %rdi
+    call  asff_mem_raw_move_width
+    testl %eax, %eax
+    jnz   .Lcopy_value_move
+
+    movl  mem_copy_stmt(%rip), %eax
+    cmpl  $0x74736574, %eax    # test
+    je    .Lcopy_value_test
+    andl  $0xffffff, %eax
+    cmpl  $0x706d63, %eax      # cmp
+    je    .Lcopy_value_scalar
+    cmpl  $0x646461, %eax      # add
+    je    .Lcopy_value_scalar
+    cmpl  $0x627573, %eax      # sub
+    je    .Lcopy_value_scalar
+    cmpl  $0x646e61, %eax      # and
+    je    .Lcopy_value_scalar
+    cmpl  $0x726f78, %eax      # xor
+    je    .Lcopy_value_xor
+    cmpl  $0x61656c, %eax      # lea
+    jne   .Lcopy_value_unknown
+    cmpb  $0, mem_copy_stmt+4(%rip)
+    jne   .Lcopy_value_unknown
+    movzbl mem_copy_stmt+3(%rip), %edi
+    call  asff_mem_copy_scalar_suffix
+    testl %eax, %eax
+    jnz   .Lcopy_value_move
+    jmp   .Lcopy_value_unknown
+
+.Lcopy_value_xor:
+    # A self-XOR defines a value without consuming the old register bits.
+    cmpb  $0, mem_copy_stmt+4(%rip)
+    jne   .Lcopy_value_unknown
+    movzbl mem_copy_stmt+3(%rip), %edi
+    call  asff_mem_copy_scalar_suffix
+    testl %eax, %eax
+    jz    .Lcopy_value_unknown
+    leaq  mem_copy_stmt+64(%rip), %rdi
+    leaq  mem_copy_stmt+256(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jnz   .Lcopy_value_move
+.Lcopy_value_scalar:
+    cmpb  $0, mem_copy_stmt+4(%rip)
+    jne   .Lcopy_value_unknown
+    movzbl mem_copy_stmt+3(%rip), %edi
+    jmp   .Lcopy_value_check_suffix
+.Lcopy_value_test:
+    cmpb  $0, mem_copy_stmt+5(%rip)
+    jne   .Lcopy_value_unknown
+    movzbl mem_copy_stmt+4(%rip), %edi
+.Lcopy_value_check_suffix:
+    call  asff_mem_copy_scalar_suffix
+    testl %eax, %eax
+    jz    .Lcopy_value_unknown
+    leaq  mem_copy_stmt+64(%rip), %rdi
+    movl  %r14d, %esi
+    call  asff_mem_copy_uses_carrier
+    testl %eax, %eax
+    jnz   .Lcopy_value_done
+    leaq  mem_copy_stmt+256(%rip), %rdi
+    movl  %r14d, %esi
+    call  asff_mem_copy_uses_carrier
+    testl %eax, %eax
+    jnz   .Lcopy_value_done
+    jmp   .Lcopy_value_next
+
+.Lcopy_value_move:
+    # MOV and LEA can consume the old bits as an address even when the
+    # instruction then overwrites the carrier. Inspect addresses first.
+    leaq  mem_copy_stmt+64(%rip), %rdi
+    call  asff_mem_parse_op
+    call  asff_mem_copy_address_matches
+    testl %eax, %eax
+    jnz   .Lcopy_value_done
+    leaq  mem_copy_stmt+256(%rip), %rdi
+    call  asff_mem_parse_op
+    call  asff_mem_copy_address_matches
+    testl %eax, %eax
+    jnz   .Lcopy_value_done
+    leaq  mem_copy_stmt+256(%rip), %rdi
+    call  asff_mem_reg_id
+    cmpl  %eax, %r14d
+    jne   .Lcopy_value_next
+.Lcopy_value_unknown:
+    xorl  %eax, %eax
+.Lcopy_value_done:
+    popq  %r15
+    popq  %r14
+    popq  %r13
+    popq  %r12
+    ret
+
+asff_mem_copy_address_matches:
+    movl  $1, %eax
+    cmpl  mem_op_base(%rip), %r14d
+    je    1f
+    xorl  %eax, %eax
+    cmpl  mem_op_idx(%rip), %r14d
+    sete  %al
+1:
+    ret
+
+# Recognize a local byte transfer through a temporary register. Other moves
+# may be interleaved, but the carrier must reach a matching indirect store
+# without being read as a value, used as an address, or overwritten.
+# Return 0 without a proven copy, 1 for a copy, or 2 for a copy followed by
+# an observed value use. The destination's later use remains unknown.
+asff_mem_local_byte_copy:
+    pushq %rbx
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    subq  $32, %rsp
+    movl  $0, 8(%rsp)         # path crosses a branch
+    movq  $0, 16(%rsp)        # deferred fallthrough cursor
+
+    movq  asff_saf_next_line(%rip), %r12
+    movq  asff_saf_file_end(%rip), %r13
+    testq %r12, %r12
+    jz    .Llocal_copy_no
+    leaq  asff_saf_mnem(%rip), %rdi
+    call  asff_mem_raw_move_width
+    testl %eax, %eax
+    jz    .Llocal_copy_no
+    movl  %eax, 0(%rsp)       # signed source byte width
+    leaq  asff_saf_op2(%rip), %rdi
+    call  asff_mem_reg_id
+    movslq %eax, %r14
+    testl %eax, %eax
+    js    .Llocal_copy_xmm
+    cmpl  $6, %eax            # frame and stack pointer writes are value uses
+    je    .Llocal_copy_no
+    cmpl  $7, %eax
+    je    .Llocal_copy_no
+    jmp   .Llocal_copy_begin
+.Llocal_copy_xmm:
+    cmpl  $0x6d6d7825, asff_saf_op2(%rip)   # "%xmm"
+    jne   .Llocal_copy_no
+.Llocal_copy_begin:
+    xorl  %ebx, %ebx          # intervening writes to address registers
+    movl  $MEM_COPY_WINDOW, %r15d
+.Llocal_copy_line:
+    decl  %r15d
+    js    .Llocal_copy_no
+    movq  %r12, %rdi
+    movq  %r13, %rsi
+    call  asff_mem_copy_next_line
+    testq %rax, %rax
+    jz    .Llocal_copy_no
+    movq  %rax, %r12
+    leaq  mem_copy_line(%rip), %rdi
+    cmpb  $0, (%rdi)
+    je    .Llocal_copy_line
+    call  asff_mem_copy_line_kind
+    testl %eax, %eax
+    js    .Llocal_copy_no
+    jz    .Llocal_copy_parse
+    cmpl  $0, 8(%rsp)
+    jne   .Llocal_copy_line
+    jmp   .Llocal_copy_no
+.Llocal_copy_parse:
+    leaq  mem_copy_line(%rip), %rdi
+    leaq  mem_copy_stmt(%rip), %rsi
+    call  asff_saf_split_stmt
+    leaq  mem_copy_stmt(%rip), %rdi
+    call  asff_mem_raw_move_width
+    testl %eax, %eax
+    jz    .Llocal_copy_control
+    movl  %eax, 4(%rsp)       # candidate move byte width
+
+    # Match a store of the same width. Track plain %rsp destinations so a
+    # later value read can still diagnose the copied uninitialized bytes.
+    leaq  mem_copy_stmt+64(%rip), %rdi
+    leaq  asff_saf_op2(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jnz   .Llocal_copy_store
+
+    # A zero-extending load can also transport its original low bytes.
+    # A legacy high-byte register refers to the zero-filled part instead.
+    cmpl  $0, 0(%rsp)
+    jge   .Llocal_copy_other
+    leaq  mem_copy_stmt+64(%rip), %rdi
+    cmpb  $'%', (%rdi)
+    jne   .Llocal_copy_other
+    cmpw  $'h', 2(%rdi)
+    je    .Llocal_copy_other
+    call  asff_mem_reg_id
+    cmpl  %eax, %r14d
+    je    .Llocal_copy_store
+    jmp   .Llocal_copy_other
+
+.Llocal_copy_control:
+    # Follow forward direct jumps and fork a single conditional branch.
+    # Both arms must independently reach a matching store.
+    movl  mem_copy_stmt(%rip), %eax
+    cmpl  $0x00706d6a, %eax    # jmp
+    je    .Llocal_copy_jump
+    cmpw  $0x656a, %ax        # je
+    je    .Llocal_copy_short_jcc
+    cmpw  $0x7a6a, %ax        # jz
+    je    .Llocal_copy_short_jcc
+    cmpl  $0x00656e6a, %eax    # jne
+    je    .Llocal_copy_fork
+    cmpl  $0x007a6e6a, %eax    # jnz
+    je    .Llocal_copy_fork
+    cmpl  $0x74736574, %eax    # test with a scalar size suffix
+    je    .Llocal_copy_test
+    # The paths can also zero other registers, without reading the carrier.
+    andl  $0xffffff, %eax
+    cmpl  $0x726f78, %eax      # xor
+    jne   .Llocal_copy_no
+    cmpb  $0, mem_copy_stmt+4(%rip)
+    jne   .Llocal_copy_no
+    movzbl mem_copy_stmt+3(%rip), %edi
+    call  asff_mem_copy_scalar_suffix
+    testl %eax, %eax
+    jz    .Llocal_copy_no
+    leaq  mem_copy_stmt+64(%rip), %rdi
+    leaq  mem_copy_stmt+256(%rip), %rsi
+    call  asff_scan_streq
+    testl %eax, %eax
+    jz    .Llocal_copy_no
+    jmp   .Llocal_copy_other
+.Llocal_copy_test:
+    cmpb  $0, mem_copy_stmt+5(%rip)
+    jne   .Llocal_copy_no
+    movzbl mem_copy_stmt+4(%rip), %edi
+    call  asff_mem_copy_scalar_suffix
+    testl %eax, %eax
+    jz    .Llocal_copy_no
+    leaq  mem_copy_stmt+64(%rip), %rdi
+    movl  %r14d, %esi
+    call  asff_mem_copy_uses_carrier
+    testl %eax, %eax
+    jnz   .Llocal_copy_no
+    leaq  mem_copy_stmt+256(%rip), %rdi
+    movl  %r14d, %esi
+    call  asff_mem_copy_uses_carrier
+    testl %eax, %eax
+    jnz   .Llocal_copy_no
+    jmp   .Llocal_copy_line
+.Llocal_copy_short_jcc:
+    testl $0xff0000, %eax
+    jnz   .Llocal_copy_no
+.Llocal_copy_fork:
+    cmpl  $0, 8(%rsp)
+    jne   .Llocal_copy_no
+    addl  $(MEM_COPY_BRANCH_WINDOW - MEM_COPY_WINDOW), %r15d
+    movq  %r12, 16(%rsp)
+    movl  %r15d, 24(%rsp)
+    movl  %ebx, 28(%rsp)
+    jmp   .Llocal_copy_resolve_jump
+.Llocal_copy_jump:
+    cmpl  $0, 8(%rsp)
+    jne   .Llocal_copy_resolve_jump
+    addl  $(MEM_COPY_BRANCH_WINDOW - MEM_COPY_WINDOW), %r15d
+.Llocal_copy_resolve_jump:
+    movl  $1, 8(%rsp)
+    movq  %r12, %rdi
+    movq  %r13, %rsi
+    movl  %r15d, %edx
+    call  asff_mem_copy_forward_target
+    testq %rax, %rax
+    jz    .Llocal_copy_no
+    movq  %rax, %r12
+    movl  %edx, %r15d
+    jmp   .Llocal_copy_line
+
+.Llocal_copy_other:
+    leaq  mem_copy_stmt+64(%rip), %rdi
+    movl  %r14d, %esi
+    call  asff_mem_copy_uses_carrier
+    testl %eax, %eax
+    jnz   .Llocal_copy_no
+    leaq  mem_copy_stmt+256(%rip), %rdi
+    movl  %r14d, %esi
+    call  asff_mem_copy_uses_carrier
+    testl %eax, %eax
+    jnz   .Llocal_copy_no
+    leaq  mem_copy_stmt+256(%rip), %rdi
+    call  asff_mem_reg_id
+    testl %eax, %eax
+    js    .Llocal_copy_line
+    cmpl  $7, %eax
+    je    .Llocal_copy_no
+    btsl  %eax, %ebx
+    jmp   .Llocal_copy_line
+
+.Llocal_copy_store:
+    movl  0(%rsp), %eax
+    testl %eax, %eax
+    jns   1f
+    negl  %eax
+1:
+    cmpl  4(%rsp), %eax
+    jne   .Llocal_copy_no
+    leaq  mem_copy_stmt+256(%rip), %rdi
+    call  asff_mem_parse_op
+    cmpq  $-1, mem_op_idx(%rip)
+    jne   .Llocal_copy_no
+    cmpb  $0, mem_op_sym(%rip)
+    jne   .Llocal_copy_no
+    movq  mem_op_base(%rip), %rcx
+    testq %rcx, %rcx
+    js    .Llocal_copy_no
+    cmpq  $6, %rcx
+    je    .Llocal_copy_no
+    cmpq  $7, %rcx
+    je    .Llocal_copy_stack
+    cmpq  %r14, %rcx
+    je    .Llocal_copy_no
+    btl   %ecx, %ebx
+    jc    .Llocal_copy_no
+    btq   %rcx, mem_stack_ptr_mask(%rip)
+    jc    .Llocal_copy_no
+    jmp   .Llocal_copy_after_store
+.Llocal_copy_resume:
+    movq  16(%rsp), %rax
+    testq %rax, %rax
+    jz    .Llocal_copy_yes
+    movq  $0, 16(%rsp)
+    movq  %rax, %r12
+    movl  24(%rsp), %r15d
+    movl  28(%rsp), %ebx
+    jmp   .Llocal_copy_line
+.Llocal_copy_stack:
+    cmpl  $0, 8(%rsp)
+    jne   .Llocal_copy_no
+    leaq  mem_copy_stmt+256(%rip), %rdi
+    call  asff_mem_rsp_displacement
+    testl %edx, %edx
+    jz    .Llocal_copy_no
+    testq %rax, %rax
+    js    .Llocal_copy_no
+    cmpq  $512, %rax
+    jae   .Llocal_copy_after_store
+    movq  asff_saf_lineno(%rip), %rax
+    addq  $MEM_COPY_WINDOW, %rax
+    subq  %r15, %rax
+    andl  $(MEM_COPY_WINDOW - 1), %eax
+    leaq  mem_copy_stack_stores(%rip), %rcx
+    movq  %r12, (%rcx,%rax,8)
+.Llocal_copy_after_store:
+    # Limit the follow-on check to 32-/64-bit GPR loads. Partial and vector
+    # registers need a separate lane model to identify the consumed bits.
+    cmpl  $4, 0(%rsp)
+    je    1f
+    cmpl  $8, 0(%rsp)
+    jne   .Llocal_copy_resume
+1:
+    movq  %r12, %rdi
+    movq  %r13, %rsi
+    movl  %r14d, %edx
+    call  asff_mem_copy_value_after_store
+    testl %eax, %eax
+    jz    .Llocal_copy_resume
+    movl  $2, %eax
+    jmp   .Llocal_copy_done
+.Llocal_copy_yes:
+    movl  $1, %eax
+    jmp   .Llocal_copy_done
+.Llocal_copy_no:
+    xorl  %eax, %eax
+.Llocal_copy_done:
+    addq  $32, %rsp
+    popq  %r15
+    popq  %r14
+    popq  %r13
+    popq  %r12
+    popq  %rbx
+    ret
+
+# edi = write flag as for asff_mem_access_width. Accept MOVQ and
+# an unsuffixed MOV only when its register operand implies a full qword.
+asff_mem_is_qword_move:
+    movl  asff_saf_mnem(%rip), %eax
+    cmpl  $0x71766f6d, %eax    # movq
+    je    .Lqword_move_explicit
+    cmpl  $0x00766f6d, %eax    # mov
+    jne   .Lqword_move_no
+    call  asff_mem_access_width
+    cmpl  $8, %eax
+    sete  %al
+    movzbl %al, %eax
+    ret
+.Lqword_move_explicit:
+    xorl  %eax, %eax
+    cmpb  $0, asff_saf_mnem+4(%rip)
+    sete  %al
+    ret
+.Lqword_move_no:
+    xorl  %eax, %eax
+    ret
+
+# Update pointer provenance before a memory write. Non-exact writes through
+# stack aliases invalidate all tracked spills. A matching qword MOV can
+# establish a new fact after killing every slot the write overlaps.
+asff_mem_stack_ptr_store:
+    pushq %rbx
+    movq  mem_op_base(%rip), %rcx
+    testq %rcx, %rcx
+    js    .Lspstore_done
+    cmpq  $7, %rcx
+    je    .Lspstore_rsp
+    cmpq  $6, %rcx
+    je    .Lspstore_clear
+    btq   %rcx, mem_stack_ptr_mask(%rip)
+    jc    .Lspstore_clear
+    jmp   .Lspstore_done
+.Lspstore_rsp:
+    cmpb  $0, mem_op_sym(%rip)
+    jne   .Lspstore_clear
+    cmpq  $-1, mem_op_idx(%rip)
+    jne   .Lspstore_clear
+    movq  mem_op_disp(%rip), %rbx
+    cmpq  $384, %rbx
+    jge   .Lspstore_done
+    cmpq  $-192, %rbx
+    jl    .Lspstore_done
+    movl  $1, %edi
+    call  asff_mem_access_width
+    movslq %eax, %rsi
+    leaq  128(%rbx), %rdi
+    addq  %rdi, %rsi
+    testq %rsi, %rsi
+    jle   .Lspstore_done
+    xorl  %edx, %edx
+    testq %rdi, %rdi
+    cmovsq %rdx, %rdi
+    call  asff_mem_slot_mask
+    notq  %rax
+    andq  %rax, mem_stack_ptr_slots(%rip)
+
+    cmpq  $-128, %rbx
+    jl    .Lspstore_done
+    testb $7, %bl
+    jnz   .Lspstore_done
+    movl  $1, %edi
+    call  asff_mem_is_qword_move
+    testl %eax, %eax
+    jz    .Lspstore_done
+    # The caller also checks op1 writes (e.g. XCHG), but MOV writes op2 only.
+    leaq  asff_saf_op2(%rip), %rdi
+    call  asff_mem_rsp_displacement
+    testl %edx, %edx
+    jz    .Lspstore_clear
+    leaq  asff_saf_op1(%rip), %rdi
+    call  asff_mem_reg_id
+    testl %eax, %eax
+    js    .Lspstore_done
+    cmpl  $7, %eax
+    je    .Lspstore_mark
+    btq   %rax, mem_stack_ptr_mask(%rip)
+    jnc   .Lspstore_done
+.Lspstore_mark:
+    addq  $128, %rbx
+    shrq  $3, %rbx
+    btsq  %rbx, mem_stack_ptr_slots(%rip)
+    jmp   .Lspstore_done
+.Lspstore_clear:
+    movq  $0, mem_stack_ptr_slots(%rip)
+.Lspstore_done:
+    popq  %rbx
+    ret
+
+# Mask of eight-byte slots touched by [rdi, rsi), limited to 512 bytes.
+asff_mem_slot_mask:
+    xorl  %eax, %eax
+    cmpq  $512, %rdi
+    jae   .Lslot_mask_done
+    leaq  -1(%rsi), %rcx
+    shrq  $3, %rcx
+    movq  $-1, %rax
+    cmpq  $63, %rcx
+    jae   .Lslot_mask_low
+    incq  %rcx
+    shlq  %cl, %rax
+    notq  %rax
+.Lslot_mask_low:
+    movq  %rdi, %rcx
+    shrq  $3, %rcx
+    movq  $-1, %rdx
+    shlq  %cl, %rdx
+    andq  %rdx, %rax
+.Lslot_mask_done:
     ret
 
 # ============================================================================
@@ -1211,6 +2190,10 @@ asff_mem_str_bytes:
 
 .globl asff_mem_reset_file
 asff_mem_reset_file:
+    leaq  mem_copy_stack_stores(%rip), %rdi
+    xorl  %eax, %eax
+    movl  $MEM_COPY_WINDOW, %ecx
+    rep stosq
     movq  $0, mem_sym_cnt(%rip)
     movq  $0, mem_p1_sec(%rip)
     movq  $-1, mem_p1_cur(%rip)
@@ -1227,7 +2210,7 @@ asff_mem_pass1_line:
 
     # 1) Section switches
     leaq  md_rodata(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    10f
     movq  $1, mem_p1_sec(%rip)
@@ -1236,7 +2219,7 @@ asff_mem_pass1_line:
 10:
     movq  %r12, %rdi
     leaq  md_text(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    11f
     movq  $0, mem_p1_sec(%rip)
@@ -1245,7 +2228,7 @@ asff_mem_pass1_line:
 11:
     movq  %r12, %rdi
     leaq  md_data(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    12f
     movq  $2, mem_p1_sec(%rip)
@@ -1254,7 +2237,7 @@ asff_mem_pass1_line:
 12:
     movq  %r12, %rdi
     leaq  md_bss(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    13f
     movq  $3, mem_p1_sec(%rip)
@@ -1263,7 +2246,7 @@ asff_mem_pass1_line:
 13:
     movq  %r12, %rdi
     leaq  md_section(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    20f
     movq  $-1, mem_p1_cur(%rip)
@@ -1352,7 +2335,7 @@ asff_mem_pass1_line:
     # is_ro = 1 if sec == 0 (.text) or sec == 1 (.rodata)
     xorq  %rax, %rax
     movq  mem_p1_sec(%rip), %r8
-    cmpq  $0, %r8
+    testq %r8, %r8
     je    224f
     cmpq  $1, %r8
     jne   225f
@@ -1401,7 +2384,7 @@ asff_mem_pass1_line:
     cmpb  $'.', (%r12)
     jne   .Lmp1_done
     movq  mem_p1_cur(%rip), %rbx
-    cmpq  $0, %rbx
+    testq %rbx, %rbx
     jl    .Lmp1_done
     leaq  mem_sym_size(%rip), %rcx
     cmpq  $0, (%rcx,%rbx,8)
@@ -1410,37 +2393,37 @@ asff_mem_pass1_line:
     # Alignment / meta directives terminate current symbol size tracking
     movq  %r12, %rdi
     leaq  md_balign(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   309f
     movq  %r12, %rdi
     leaq  md_align(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   309f
     movq  %r12, %rdi
     leaq  md_p2align(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   309f
     movq  %r12, %rdi
     leaq  md_globl(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   309f
     movq  %r12, %rdi
     leaq  md_global(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   309f
     movq  %r12, %rdi
     leaq  md_equ(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   309f
     movq  %r12, %rdi
     leaq  md_set(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    31f
 309:
@@ -1474,17 +2457,17 @@ asff_mem_pass1_line:
     # .space / .skip / .zero N[,fill]
     movq  %r12, %rdi
     leaq  md_space(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   321f
     movq  %r12, %rdi
     leaq  md_skip(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   321f
     movq  %r12, %rdi
     leaq  md_zero(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    33f
 321:
@@ -1514,7 +2497,7 @@ asff_mem_pass1_line:
     call  asff_mem_parse_s64
     testl %edx, %edx
     jz    399f
-    cmpq  $0, %rax
+    testq %rax, %rax
     jl    399f
     leaq  mem_sym_size(%rip), %rcx
     addq  %rax, (%rcx,%rbx,8)
@@ -1524,7 +2507,7 @@ asff_mem_pass1_line:
     # .quad -> 8 * count
     movq  %r12, %rdi
     leaq  md_quad(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    34f
     movq  %r13, %rdi
@@ -1538,12 +2521,12 @@ asff_mem_pass1_line:
     # .long / .int -> 4 * count
     movq  %r12, %rdi
     leaq  md_long(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   341f
     movq  %r12, %rdi
     leaq  md_int(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    35f
 341:
@@ -1558,17 +2541,17 @@ asff_mem_pass1_line:
     # .word / .short / .value -> 2 * count
     movq  %r12, %rdi
     leaq  md_word(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   351f
     movq  %r12, %rdi
     leaq  md_short(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   351f
     movq  %r12, %rdi
     leaq  md_value(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    36f
 351:
@@ -1583,7 +2566,7 @@ asff_mem_pass1_line:
     # .byte -> 1 * count
     movq  %r12, %rdi
     leaq  md_byte(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    37f
     movq  %r13, %rdi
@@ -1596,18 +2579,18 @@ asff_mem_pass1_line:
     # .asciz / .string -> len + 1
     movq  %r12, %rdi
     leaq  md_asciz(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   371f
     movq  %r12, %rdi
     leaq  md_string(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    38f
 371:
     movq  %r13, %rdi
     call  asff_mem_str_bytes
-    cmpq  $0, %rax
+    testq %rax, %rax
     jl    399f
     incq  %rax
     leaq  mem_sym_size(%rip), %rcx
@@ -1618,12 +2601,12 @@ asff_mem_pass1_line:
     # .ascii -> len
     movq  %r12, %rdi
     leaq  md_ascii(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    .Lmp1_done
     movq  %r13, %rdi
     call  asff_mem_str_bytes
-    cmpq  $0, %rax
+    testq %rax, %rax
     jl    399f
     leaq  mem_sym_size(%rip), %rcx
     addq  %rax, (%rcx,%rbx,8)
@@ -1642,12 +2625,17 @@ asff_mem_pass1_line:
 
 .globl asff_mem_reset_func
 asff_mem_reset_func:
+    movq  $0, asff_mem_returns_void(%rip)
+    movq  $0, mem_stack_ptr_slots(%rip)
+    movq  $0, mem_redzone_written(%rip)
+    movq  $0, mem_redzone_clobbered(%rip)
     movq  $0, mem_stack_ptr_mask(%rip)
     movq  $0, mem_ro_ptr_mask(%rip)
     movq  $0, mem_null_mask(%rip)
     movq  $0, mem_freed_mask(%rip)
     movq  $0, mem_unchecked_mask(%rip)
     movq  $0, mem_ptr_mask(%rip)
+    movq  $0, mem_narrow_mask(%rip)
     movq  $-1, mem_slot_init(%rip)
     movq  $0, mem_df_set(%rip)
     movq  $-1, mem_rdi_alias(%rip)
@@ -1656,58 +2644,33 @@ asff_mem_reset_func:
 
 .globl asff_mem_on_label
 asff_mem_on_label:
-    # Conservative join point: clear null, unchecked, imm, cap, rdi_alias
+    movq  $0, mem_stack_ptr_slots(%rip)
+    movq  $0, mem_redzone_written(%rip)
+    movq  $0, mem_redzone_clobbered(%rip)
+    # Register facts from the preceding textual block need not hold here.
+    movq  $0, mem_stack_ptr_mask(%rip)
+    movq  $0, mem_ro_ptr_mask(%rip)
     movq  $0, mem_null_mask(%rip)
+    movq  $0, mem_freed_mask(%rip)
     movq  $0, mem_unchecked_mask(%rip)
+    movq  $0, mem_ptr_mask(%rip)
     movq  $-1, mem_rdi_alias(%rip)
     jmp   asff_mem_reset_imm_cap
 
-.globl asff_mem_snapshot
-asff_mem_snapshot:
-    movq  mem_slot_init(%rip), %rax
-    movq  %rax, mem_snap_slot_init(%rip)
-    movq  mem_stack_ptr_mask(%rip), %rax
-    movq  %rax, mem_snap_stack_ptr(%rip)
-    movq  mem_ro_ptr_mask(%rip), %rax
-    movq  %rax, mem_snap_ro_ptr(%rip)
-    movq  mem_freed_mask(%rip), %rax
-    movq  %rax, mem_snap_freed(%rip)
-    movq  mem_ptr_mask(%rip), %rax
-    movq  %rax, mem_snap_ptr(%rip)
-    movq  mem_df_set(%rip), %rax
-    movq  %rax, mem_snap_df(%rip)
-    leaq  mem_snap_cap(%rip), %rdi
-    leaq  mem_reg_cap(%rip), %rsi
-    movq  $128, %rdx
-    jmp   std_memcpy
-
-.globl asff_mem_restore
-asff_mem_restore:
-    movq  mem_snap_slot_init(%rip), %rax
-    orq   %rax, mem_slot_init(%rip)
-    movq  mem_snap_stack_ptr(%rip), %rax
-    movq  %rax, mem_stack_ptr_mask(%rip)
-    movq  mem_snap_ro_ptr(%rip), %rax
-    movq  %rax, mem_ro_ptr_mask(%rip)
-    movq  mem_snap_freed(%rip), %rax
-    movq  %rax, mem_freed_mask(%rip)
-    movq  mem_snap_ptr(%rip), %rax
-    movq  %rax, mem_ptr_mask(%rip)
-    movq  mem_snap_df(%rip), %rax
-    movq  %rax, mem_df_set(%rip)
-    leaq  mem_reg_cap(%rip), %rdi
-    leaq  mem_snap_cap(%rip), %rsi
-    movq  $128, %rdx
-    jmp   std_memcpy
-
 .globl asff_mem_on_push
 asff_mem_on_push:
+    movq  $0, mem_stack_ptr_slots(%rip)
+    movq  $0, mem_redzone_written(%rip)
+    movq  $0, mem_redzone_clobbered(%rip)
     shlq  $1, mem_slot_init(%rip)
     orq   $1, mem_slot_init(%rip)
     ret
 
 .globl asff_mem_on_pop
 asff_mem_on_pop:
+    movq  $0, mem_stack_ptr_slots(%rip)
+    movq  $0, mem_redzone_written(%rip)
+    movq  $0, mem_redzone_clobbered(%rip)
     movq  mem_slot_init(%rip), %rax
     shrq  $1, %rax
     movq  $1, %rdx
@@ -1716,7 +2679,7 @@ asff_mem_on_pop:
     movq  %rax, mem_slot_init(%rip)
     leaq  asff_saf_op1(%rip), %rdi
     call  asff_mem_reg_id
-    cmpl  $0, %eax
+    testl %eax, %eax
     jl    1f
     movl  %eax, %edi
     call  asff_mem_clear_reg
@@ -1726,6 +2689,9 @@ asff_mem_on_pop:
 # rdi = bytes subtracted from %rsp
 .globl asff_mem_on_sub_rsp
 asff_mem_on_sub_rsp:
+    movq  $0, mem_stack_ptr_slots(%rip)
+    movq  $0, mem_redzone_written(%rip)
+    movq  $0, mem_redzone_clobbered(%rip)
     shrq  $3, %rdi
     cmpq  $64, %rdi
     jl    1f
@@ -1739,6 +2705,9 @@ asff_mem_on_sub_rsp:
 # rdi = bytes added to %rsp
 .globl asff_mem_on_add_rsp
 asff_mem_on_add_rsp:
+    movq  $0, mem_stack_ptr_slots(%rip)
+    movq  $0, mem_redzone_written(%rip)
+    movq  $0, mem_redzone_clobbered(%rip)
     shrq  $3, %rdi
     cmpq  $64, %rdi
     jl    1f
@@ -1762,6 +2731,9 @@ asff_mem_on_add_rsp:
 
 .globl asff_mem_on_leave
 asff_mem_on_leave:
+    movq  $0, mem_stack_ptr_slots(%rip)
+    movq  $0, mem_redzone_written(%rip)
+    movq  $0, mem_redzone_clobbered(%rip)
     movq  $-1, mem_slot_init(%rip)
     movq  $0, mem_dyn_rsp(%rip)
     movl  $6, %edi
@@ -1770,6 +2742,9 @@ asff_mem_on_leave:
 # edi = suppress_flag
 .globl asff_mem_on_call
 asff_mem_on_call:
+    movq  $0, mem_stack_ptr_slots(%rip)
+    movq  mem_redzone_written(%rip), %rax
+    orq   %rax, mem_redzone_clobbered(%rip)
     pushq %r12
     movl  %edi, %r12d
     # M008: direction flag left set across call
@@ -1789,6 +2764,7 @@ asff_mem_on_call:
     andq  %rax, mem_freed_mask(%rip)
     andq  %rax, mem_unchecked_mask(%rip)
     andq  %rax, mem_ptr_mask(%rip)
+    andq  %rax, mem_narrow_mask(%rip)
     # Clear mem_reg_imm and mem_reg_cap for caller-saved regs
     xorq  %rcx, %rcx
     leaq  mem_reg_imm(%rip), %rdi
@@ -1818,6 +2794,8 @@ asff_mem_on_ret:
     testl %r12d, %r12d
     jnz   .Lmor_done
     # M001: dangling stack pointer returned in %rax (bit 0)
+    cmpq  $0, asff_mem_returns_void(%rip)
+    jne   1f
     testq $1, mem_stack_ptr_mask(%rip)
     jz    1f
     leaq  msg_m001(%rip), %rdi
@@ -1835,6 +2813,7 @@ asff_mem_on_ret:
 # edi = suppress_flag
 .globl asff_mem_on_syscall
 asff_mem_on_syscall:
+    movq  $0, mem_stack_ptr_slots(%rip)
     pushq %rbx
     pushq %r12
     movl  %edi, %r12d
@@ -1852,7 +2831,7 @@ asff_mem_on_syscall:
 10:
     orq   $32, mem_freed_mask(%rip)
     movq  mem_rdi_alias(%rip), %rcx
-    cmpq  $0, %rcx
+    testq %rcx, %rcx
     jl    50f
     cmpq  $15, %rcx
     jg    50f
@@ -1869,7 +2848,7 @@ asff_mem_on_syscall:
     jne   30f
 21:
     movq  mem_reg_imm+24(%rip), %rax   # %rdx (prot)
-    cmpq  $0, %rax
+    testq %rax, %rax
     jl    50f
     andq  $6, %rax
     cmpq  $6, %rax                     # PROT_WRITE(2) | PROT_EXEC(4)
@@ -1882,7 +2861,7 @@ asff_mem_on_syscall:
 
 30:
     # SYS_READ (0) / SYS_GETDENTS64 (217): kernel writes %rdx bytes into (%rsi)
-    cmpq  $0, %rbx
+    testq %rbx, %rbx
     je    31f
     cmpq  $217, %rbx
     jne   40f
@@ -1898,9 +2877,9 @@ asff_mem_on_syscall:
     # M009: check %rdx <= mem_reg_cap[%rsi]
     movq  mem_reg_imm+24(%rip), %rax   # %rdx len
     movq  mem_reg_cap+32(%rip), %rcx   # %rsi cap
-    cmpq  $0, %rax
+    testq %rax, %rax
     jl    50f
-    cmpq  $0, %rcx
+    testq %rcx, %rcx
     jl    50f
     cmpq  %rcx, %rax
     jle   50f
@@ -1920,9 +2899,9 @@ asff_mem_on_syscall:
     call  asff_mem_check_reg_ptr
     movq  mem_reg_imm+24(%rip), %rax   # %rdx len
     movq  mem_reg_cap+32(%rip), %rcx   # %rsi cap
-    cmpq  $0, %rax
+    testq %rax, %rax
     jl    50f
-    cmpq  $0, %rcx
+    testq %rcx, %rcx
     jl    50f
     cmpq  %rcx, %rax
     jle   50f
@@ -1939,6 +2918,7 @@ asff_mem_on_syscall:
     andq  %rax, mem_null_mask(%rip)
     andq  %rax, mem_freed_mask(%rip)
     andq  %rax, mem_ptr_mask(%rip)
+    andq  %rax, mem_narrow_mask(%rip)
     movq  $-1, mem_reg_imm(%rip)       # %rax
     movq  $-1, mem_reg_imm+16(%rip)    # %rcx
     movq  $-1, mem_reg_imm+88(%rip)    # %r11
@@ -1972,7 +2952,7 @@ asff_mem_check_insn:
     # 1) std / cld (M008)
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_std(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    10f
     movq  $1, mem_df_set(%rip)
@@ -1980,7 +2960,7 @@ asff_mem_check_insn:
 10:
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_cld(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    20f
     movq  $0, mem_df_set(%rip)
@@ -1989,47 +2969,47 @@ asff_mem_check_insn:
 20:
     # 2) Skip instructions handled by dedicated hooks or non-memory ops
     cmpb  $'j', asff_saf_mnem(%rip)
-    je    .Lmci_done
+    je    .Lmci_indirect
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_call(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
-    jnz   .Lmci_done
+    jnz   .Lmci_indirect
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_ret(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   .Lmci_done
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_syscall(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lmci_done
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_pop(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   .Lmci_done
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_leave(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   .Lmci_done
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_nop(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   .Lmci_done
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_ud2(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   .Lmci_done
 
     # push* -> only check memory read on op1 (e.g. pushq (%rax))
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_push(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    25f
     leaq  asff_saf_op1(%rip), %rdi
@@ -2043,22 +3023,22 @@ asff_mem_check_insn:
     # cqto/cqo/cdq/cltd -> clears %rdx (3) masks
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_cqto(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   251f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_cqo(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   251f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_cdq(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   251f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_cltd(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    30f
 251:
@@ -2070,9 +3050,10 @@ asff_mem_check_insn:
     # 3) rep* string ops (rep stos*, rep movs*, rep lods*, rep scas*, rep cmps*)
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_rep(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    40f
+    movq  $0, mem_stack_ptr_slots(%rip)
     # Determine element size from last char of op1 (b=1, w=2, l=4, q=8)
     leaq  asff_saf_op1(%rip), %rdi
     call  std_strlen
@@ -2098,7 +3079,7 @@ asff_mem_check_insn:
     # Check rep stos* -> writes (%rdi)
     leaq  asff_saf_op1(%rip), %rdi
     leaq  ms_stos(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    310f
     testq $32, mem_stack_ptr_mask(%rip)
@@ -2112,9 +3093,9 @@ asff_mem_check_insn:
     # M009: check (%rcx * elem_size) <= mem_reg_cap[%rdi]
     movq  mem_reg_imm+16(%rip), %rax   # %rcx
     movq  mem_reg_cap+40(%rip), %rcx   # %rdi cap
-    cmpq  $0, %rax
+    testq %rax, %rax
     jl    309f
-    cmpq  $0, %rcx
+    testq %rcx, %rcx
     jl    309f
     imulq %r14, %rax
     cmpq  %rcx, %rax
@@ -2133,7 +3114,7 @@ asff_mem_check_insn:
     # Check rep movs* -> reads (%rsi), writes (%rdi)
     leaq  asff_saf_op1(%rip), %rdi
     leaq  ms_movs(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    320f
     testq $32, mem_stack_ptr_mask(%rip)
@@ -2149,11 +3130,11 @@ asff_mem_check_insn:
     movl  %r12d, %edx
     call  asff_mem_check_reg_ptr
     movq  mem_reg_imm+16(%rip), %rax   # %rcx
-    cmpq  $0, %rax
+    testq %rax, %rax
     jl    319f
     imulq %r14, %rax                   # bytes
     movq  mem_reg_cap+40(%rip), %rcx   # %rdi cap
-    cmpq  $0, %rcx
+    testq %rcx, %rcx
     jl    312f
     cmpq  %rcx, %rax
     jle   312f
@@ -2164,7 +3145,7 @@ asff_mem_check_insn:
     jmp   319f
 312:
     movq  mem_reg_cap+32(%rip), %rcx   # %rsi cap
-    cmpq  $0, %rcx
+    testq %rcx, %rcx
     jl    319f
     cmpq  %rcx, %rax
     jle   319f
@@ -2182,7 +3163,7 @@ asff_mem_check_insn:
     # rep scas* -> reads (%rdi); rep lods* -> reads (%rsi); rep cmps* -> reads both
     leaq  asff_saf_op1(%rip), %rdi
     leaq  ms_scas(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    321f
     movl  $5, %edi
@@ -2195,7 +3176,7 @@ asff_mem_check_insn:
 321:
     leaq  asff_saf_op1(%rip), %rdi
     leaq  ms_lods(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    322f
     movl  $4, %edi
@@ -2208,7 +3189,7 @@ asff_mem_check_insn:
 322:
     leaq  asff_saf_op1(%rip), %rdi
     leaq  ms_cmps(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    .Lmci_done
     movl  $4, %edi
@@ -2228,16 +3209,24 @@ asff_mem_check_insn:
     # 4) lea* — computes address, NEVER dereferences memory!
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_lea(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    50f
 
     leaq  asff_saf_op2(%rip), %rdi
     call  asff_mem_reg_id
     movl  %eax, %r13d         # r13d = dst_reg
-    cmpl  $0, %r13d
+    testl %r13d, %r13d
     jl    .Lmci_done
 
+    leaq  asff_saf_op2(%rip), %rdi
+    call  asff_mem_is_reg32
+    testl %eax, %eax
+    jz    .Lmci_lea_ptr
+    movl  %r13d, %edi
+    call  asff_mem_clear_reg
+    jmp   .Lmci_done
+.Lmci_lea_ptr:
     # Parse op1 BEFORE clearing dst_reg (in case op1 uses dst_reg as base!)
     leaq  asff_saf_op1(%rip), %rdi
     call  asff_mem_parse_op
@@ -2255,7 +3244,7 @@ asff_mem_check_insn:
     movl  $1, %ebp            # RIP-relative address is a 64-bit pointer
     leaq  mem_op_sym(%rip), %rdi
     call  asff_mem_find_sym
-    cmpl  $0, %eax
+    testl %eax, %eax
     jl    45f
     movslq %eax, %rcx
     leaq  mem_sym_ro(%rip), %rdx
@@ -2263,10 +3252,10 @@ asff_mem_check_insn:
     movl  %eax, %r15d
     leaq  mem_sym_size(%rip), %rdx
     movq  (%rdx,%rcx,8), %rax
-    cmpq  $0, %rax
+    testq %rax, %rax
     jle   45f
     subq  mem_op_disp(%rip), %rax
-    cmpq  $0, %rax
+    testq %rax, %rax
     jge   401f
     xorq  %rax, %rax
 401:
@@ -2276,25 +3265,29 @@ asff_mem_check_insn:
     movq  mem_op_base(%rip), %rcx
     cmpq  $7, %rcx            # %rsp
     jne   42f
+    cmpl  $7, %r13d
+    je    .Lmci_done          # Stack adjustment handled by safety.s
     movl  $1, %r14d
     movl  $1, %ebp
-    # Compute stack buffer capacity if static frame & disp >= 0 & no index reg
+    # Compute the upper bound only if the frame size is known.
+    cmpq  $0, asff_saf_stack_unknown(%rip)
+    jne   411f
     cmpq  $0, mem_dyn_rsp(%rip)
     jne   411f
     cmpq  $-1, mem_op_idx(%rip)
     jne   411f
     movq  asff_saf_sp_delta(%rip), %rax
-    cmpq  $0, %rax
+    testq %rax, %rax
     jg    411f
     negq  %rax
     subq  mem_op_disp(%rip), %rax
-    cmpq  $0, %rax
+    testq %rax, %rax
     jl    411f
     movq  %rax, %rbx
 411:
     # Mark stack slots >= disp/8 as escaped/initialized (if disp >= 0)
     movq  mem_op_disp(%rip), %rax
-    cmpq  $0, %rax
+    testq %rax, %rax
     jl    45f
     shrq  $3, %rax
     cmpq  $64, %rax
@@ -2315,7 +3308,7 @@ asff_mem_check_insn:
     movl  $1, %ebp
     jmp   45f
 43:
-    cmpq  $0, %rcx
+    testq %rcx, %rcx
     jl    45f
     movq  $1, %rdx
     shlq  %cl, %rdx
@@ -2327,18 +3320,24 @@ asff_mem_check_insn:
     jz    441f
     movl  $1, %r15d
 441:
+    cmpq  $-1, mem_op_idx(%rip)
+    jne   .Lmci_lea_known_ptr
+    testq %rdx, mem_narrow_mask(%rip)
+    jz    .Lmci_lea_known_ptr
+    orl   $2, %ebp
+.Lmci_lea_known_ptr:
     testq %rdx, mem_ptr_mask(%rip)
     jz    45f
-    movl  $1, %ebp
+    orl   $1, %ebp
     # Propagate capacity for leaq disp(%base), %dst when no index reg
     cmpq  $-1, mem_op_idx(%rip)
     jne   45f
     leaq  mem_reg_cap(%rip), %rax
     movq  (%rax,%rcx,8), %rax
-    cmpq  $0, %rax
+    testq %rax, %rax
     jl    45f
     subq  mem_op_disp(%rip), %rax
-    cmpq  $0, %rax
+    testq %rax, %rax
     jge   442f
     xorq  %rax, %rax
 442:
@@ -2357,9 +3356,13 @@ asff_mem_check_insn:
     jz    47f
     orq   %rdx, mem_ro_ptr_mask(%rip)
 47:
-    testl %ebp, %ebp
-    jz    48f
+    testl $1, %ebp
+    jz    .Lmci_lea_narrow
     orq   %rdx, mem_ptr_mask(%rip)
+.Lmci_lea_narrow:
+    testl $2, %ebp
+    jz    48f
+    orq   %rdx, mem_narrow_mask(%rip)
 48:
     movslq %r13d, %rcx
     leaq  mem_reg_cap(%rip), %rax
@@ -2367,21 +3370,58 @@ asff_mem_check_insn:
     jmp   .Lmci_done
 
 50:
+    # CMPXCHG conditionally updates the destination and accumulator.
+    leaq  asff_saf_mnem(%rip), %rdi
+    leaq  ms_cmpxchg(%rip), %rsi
+    call  asff_scan_starts_with
+    testl %eax, %eax
+    jz    .Lmci_compare
+    leaq  asff_saf_op2(%rip), %rdi
+    cmpb  $0, (%rdi)
+    jne   .Lmci_cas_operand
+    leaq  asff_saf_op1(%rip), %rdi
+.Lmci_cas_operand:
+    pushq %rdi
+    call  asff_mem_parse_op
+    xorl  %edi, %edi
+    movl  %r12d, %esi
+    call  asff_mem_check_deref
+    movl  $1, %edi
+    movl  %r12d, %esi
+    call  asff_mem_check_deref
+    popq  %rdi
+    call  asff_mem_reg_id
+    testl %eax, %eax
+    js    .Lmci_cas_acc
+    movl  %eax, %edi
+    call  asff_mem_clear_reg
+.Lmci_cas_acc:
+    xorl  %edi, %edi
+    call  asff_mem_clear_reg
+    cmpb  $'8', asff_saf_mnem+7(%rip)
+    je    .Lmci_cas_rdx
+    cmpb  $'1', asff_saf_mnem+7(%rip)
+    jne   .Lmci_done
+.Lmci_cas_rdx:
+    movl  $3, %edi
+    call  asff_mem_clear_reg
+    jmp   .Lmci_done
+.Lmci_compare:
     # 5) cmp* / test* — read-only, and clears unchecked_mask if testing an unchecked reg
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_cmp(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   51f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_test(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    60f
 51:
     leaq  asff_saf_op1(%rip), %rdi
     call  asff_mem_reg_id
-    cmpl  $0, %eax
+    testl %eax, %eax
     jl    52f
     movl  %eax, %ecx
     movq  $1, %rdx
@@ -2392,7 +3432,7 @@ asff_mem_check_insn:
 52:
     leaq  asff_saf_op2(%rip), %rdi
     call  asff_mem_reg_id
-    cmpl  $0, %eax
+    testl %eax, %eax
     jl    53f
     movl  %eax, %ecx
     movq  $1, %rdx
@@ -2419,17 +3459,73 @@ asff_mem_check_insn:
     cmpb  $0, asff_saf_op2(%rip)
     je    .Lmci_one_op
 
+    # IMUL with an immediate and a third operand reads its middle operand.
+    cmpb  $'$', asff_saf_op1(%rip)
+    jne   .Lmci_two_operands
+    leaq  asff_saf_mnem(%rip), %rdi
+    leaq  ms_imul(%rip), %rsi
+    call  asff_scan_starts_with
+    testl %eax, %eax
+    jz    .Lmci_two_operands
+    leaq  asff_saf_op2(%rip), %r15
+    xorl  %ecx, %ecx
+.Lmci_imul_comma:
+    movzbl (%r15), %eax
+    testl %eax, %eax
+    jz    .Lmci_two_operands
+    cmpb  $'(', %al
+    jne   .Lmci_imul_close
+    incl  %ecx
+    jmp   .Lmci_imul_advance
+.Lmci_imul_close:
+    cmpb  $')', %al
+    jne   .Lmci_imul_delimiter
+    decl  %ecx
+    jmp   .Lmci_imul_advance
+.Lmci_imul_delimiter:
+    cmpb  $',', %al
+    jne   .Lmci_imul_advance
+    testl %ecx, %ecx
+    jz    .Lmci_imul_dest
+.Lmci_imul_advance:
+    incq  %r15
+    jmp   .Lmci_imul_comma
+.Lmci_imul_dest:
+    incq  %r15
+    cmpb  $' ', (%r15)
+    je    .Lmci_imul_dest
+    cmpb  $'\t', (%r15)
+    je    .Lmci_imul_dest
+    leaq  asff_saf_op2(%rip), %rdi
+    call  asff_mem_parse_op
+    xorl  %edi, %edi
+    movl  %r12d, %esi
+    call  asff_mem_check_deref
+    movq  %r15, %rdi
+    call  asff_mem_reg_id
+    testl %eax, %eax
+    js    .Lmci_done
+    movl  %eax, %edi
+    call  asff_mem_clear_reg
+    jmp   .Lmci_done
+
+.Lmci_two_operands:
     # ---- 2-operand instruction ----
     # Determine if pure overwrite of op2 (mov* / cmov*) -> r14d = 1 if pure write
     xorl  %r14d, %r14d
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_mov(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
+    testl %eax, %eax
+    jnz   61f
+    leaq  asff_saf_mnem(%rip), %rdi
+    leaq  ms_vmov(%rip), %rsi
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   61f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_cmov(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    62f
 61:
@@ -2443,7 +3539,7 @@ asff_mem_check_insn:
     call  asff_mem_check_deref
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_xchg(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    63f
     movl  $1, %edi
@@ -2472,7 +3568,7 @@ asff_mem_check_insn:
     jz    632f
     leaq  asff_saf_op1(%rip), %rdi
     call  asff_mem_reg_id
-    cmpl  $0, %eax
+    testl %eax, %eax
     jl    632f
     cmpl  $7, %eax            # %rsp itself
     je    6315f
@@ -2490,6 +3586,17 @@ asff_mem_check_insn:
     movl  $1, %edi
     movl  %r12d, %esi
     call  asff_mem_check_deref
+    leaq  asff_saf_mnem(%rip), %rdi
+    leaq  ms_xchg(%rip), %rsi
+    call  asff_scan_starts_with
+    testl %eax, %eax
+    jz    .Lmci_done
+    leaq  asff_saf_op1(%rip), %rdi
+    call  asff_mem_reg_id
+    testl %eax, %eax
+    js    .Lmci_done
+    movl  %eax, %edi
+    call  asff_mem_clear_reg
     jmp   .Lmci_done
 
 64:
@@ -2497,7 +3604,7 @@ asff_mem_check_insn:
     leaq  asff_saf_op2(%rip), %rdi
     call  asff_mem_reg_id
     movl  %eax, %r13d         # r13d = dst_reg
-    cmpl  $0, %r13d
+    testl %r13d, %r13d
     jl    .Lmci_done
 
     leaq  asff_saf_op1(%rip), %rdi
@@ -2512,7 +3619,7 @@ asff_mem_check_insn:
     jne   6401f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_mov(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    6401f
     movq  $0, mem_dyn_rsp(%rip)
@@ -2523,15 +3630,16 @@ asff_mem_check_insn:
     jne   6402f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_sub(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   640f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_add(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   640f
 6402:
+    movq  $0, mem_stack_ptr_slots(%rip)
     movq  $1, mem_dyn_rsp(%rip)
 640:
 
@@ -2540,12 +3648,12 @@ asff_mem_check_insn:
     jne   65f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_or(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   641f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_and(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    65f
 641:
@@ -2563,12 +3671,12 @@ asff_mem_check_insn:
     jne   66f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_xor(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   651f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_sub(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    66f
 651:
@@ -2587,7 +3695,7 @@ asff_mem_check_insn:
     # Check mov* (not cmov*)
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_mov(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    70f
 
@@ -2614,7 +3722,7 @@ asff_mem_check_insn:
     jmp   .Lmci_done
 662:
     # Symbolic immediate into %rax: recognize common Linux syscall constants
-    cmpl  $0, %r13d
+    testl %r13d, %r13d
     jne   .Lmci_done
     leaq  asff_saf_op1(%rip), %rdi
     leaq  ms_munmap(%rip), %rsi
@@ -2684,28 +3792,40 @@ asff_mem_check_insn:
 
 665:
     # 66b: mov %src, %dst
-    cmpl  $0, %ebx
+    testl %ebx, %ebx
     jl    669f
+    movzbl asff_saf_mnem+3(%rip), %eax
+    cmpb  $'z', %al
+    je    669f
+    cmpb  $'s', %al
+    je    669f
 
-    # M011: Check 32-bit movl %src32, %dst32 truncating a 64-bit pointer!
-    leaq  asff_saf_mnem(%rip), %rdi
-    leaq  ms_movl(%rip), %rsi
-    call  std_streq
-    testl %eax, %eax
-    jz    6650f
+    # A non-destructive copy can be an intentional integer extraction.
     leaq  asff_saf_op1(%rip), %rdi
     call  asff_mem_is_reg32
     testl %eax, %eax
     jz    6650f
     movl  %ebx, %ecx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
-    testq %rdx, mem_ptr_mask(%rip)
-    jz    6650f
+    btq   %rcx, mem_ptr_mask(%rip)
+    jc    .Lmci_narrow_copy
+    cmpl  $7, %ebx              # %esp aliases the stack pointer
+    jne   666f
+.Lmci_narrow_copy:
+    cmpl  $7, %r13d             # %esp is immediately used as the stack pointer
+    je    .Lmci_narrow_in_place
+    cmpl  %r13d, %ebx
+    je    .Lmci_narrow_in_place
+    movl  %r13d, %edi
+    call  asff_mem_clear_reg
+    movl  %r13d, %ecx
+    btsq  %rcx, mem_narrow_mask(%rip)
+    jmp   .Lmci_done
+.Lmci_narrow_in_place:
     testl %r12d, %r12d
-    jnz   6650f
+    jnz   669f
     leaq  msg_m011(%rip), %rdi
     call  asff_saf_err
+    jmp   669f
 6650:
     # Special case: movq %rsp, %rbp (frame pointer setup)
     cmpl  $7, %ebx
@@ -2727,11 +3847,13 @@ asff_mem_check_insn:
     orq   %rdx, mem_stack_ptr_mask(%rip)
     orq   %rdx, mem_ptr_mask(%rip)
     movq  $-1, mem_slot_init(%rip)
-    # Set capacity = -asff_saf_sp_delta if static frame
+    # Set capacity = -asff_saf_sp_delta if static frame.
+    cmpq  $0, asff_saf_stack_unknown(%rip)
+    jne   .Lmci_done
     cmpq  $0, mem_dyn_rsp(%rip)
     jne   .Lmci_done
     movq  asff_saf_sp_delta(%rip), %rax
-    cmpq  $0, %rax
+    testq %rax, %rax
     jg    .Lmci_done
     negq  %rax
     movslq %r13d, %rcx
@@ -2740,7 +3862,7 @@ asff_mem_check_insn:
     jmp   .Lmci_done
 
 666:
-    # General mov %src, %dst: propagate all 6 taint masks + imm + cap from src (ebx) to dst (r13d)
+    # General register copy: propagate pointer facts, immediate and capacity.
     cmpl  %r13d, %ebx
     je    .Lmci_done
     movl  %ebx, %ecx
@@ -2776,6 +3898,10 @@ asff_mem_check_insn:
     jz    6666f
     orl   $32, %ebp
 6666:
+    testq %r14, mem_narrow_mask(%rip)
+    jz    .Lmci_copy_imm
+    orl   $64, %ebp
+.Lmci_copy_imm:
     movslq %ebx, %rcx
     leaq  mem_reg_imm(%rip), %rax
     pushq (%rax,%rcx,8)       # save src_imm
@@ -2817,6 +3943,10 @@ asff_mem_check_insn:
     jz    6676f
     orq   %r15, mem_ptr_mask(%rip)
 6676:
+    testl $64, %ebp
+    jz    .Lmci_copy_alias
+    orq   %r15, mem_narrow_mask(%rip)
+.Lmci_copy_alias:
     # Track alias if copying into %rdi (5) for munmap UAF tracking
     cmpl  $5, %r13d
     jne   .Lmci_done
@@ -2825,9 +3955,29 @@ asff_mem_check_insn:
     jmp   .Lmci_done
 
 669:
-    # mov mem, %dst -> clears all masks on dst
+    # A load establishes fresh provenance for the destination register.
     movl  %r13d, %edi
     call  asff_mem_clear_reg
+    cmpq  $0, mem_stack_ptr_slots(%rip)
+    je    .Lmci_done
+    xorl  %edi, %edi
+    call  asff_mem_is_qword_move
+    testl %eax, %eax
+    jz    .Lmci_done
+    leaq  asff_saf_op1(%rip), %rdi
+    call  asff_mem_rsp_displacement
+    testl %edx, %edx
+    jz    .Lmci_done
+    addq  $128, %rax
+    cmpq  $512, %rax
+    jae   .Lmci_done
+    testb $7, %al
+    jnz   .Lmci_done
+    shrq  $3, %rax
+    btq   %rax, mem_stack_ptr_slots(%rip)
+    jnc   .Lmci_done
+    btsq  %r13, mem_stack_ptr_mask(%rip)
+    btsq  %r13, mem_ptr_mask(%rip)
     jmp   .Lmci_done
 
 70:
@@ -2835,7 +3985,7 @@ asff_mem_check_insn:
     xorl  %r15d, %r15d        # 1 = add, 2 = sub
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_add(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    701f
     movl  $1, %r15d
@@ -2843,7 +3993,7 @@ asff_mem_check_insn:
 701:
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_sub(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    75f
     movl  $2, %r15d
@@ -2851,12 +4001,12 @@ asff_mem_check_insn:
     # M011: Check 32-bit addl/subl on a 64-bit pointer register!
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_addl(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jnz   710f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_subl(%rip), %rsi
-    call  std_streq
+    call  asff_scan_streq
     testl %eax, %eax
     jz    711f
 710:
@@ -2880,6 +4030,10 @@ asff_mem_check_insn:
     notq  %rdx
     andq  %rdx, mem_null_mask(%rip)
     andq  %rdx, mem_unchecked_mask(%rip)
+    testl %ebx, %ebx
+    js    .Lmci_add_imm
+    andq  %rdx, mem_narrow_mask(%rip)
+.Lmci_add_imm:
     movslq %r13d, %rax
     leaq  mem_reg_imm(%rip), %rcx
     movq  $-1, (%rcx,%rax,8)
@@ -2893,10 +4047,10 @@ asff_mem_check_insn:
     movslq %r13d, %rcx
     leaq  mem_reg_cap(%rip), %rdx
     movq  (%rdx,%rcx,8), %rsi
-    cmpq  $0, %rsi
+    testq %rsi, %rsi
     jl    72f
     subq  %rax, %rsi
-    cmpq  $0, %rsi
+    testq %rsi, %rsi
     jge   712f
     xorq  %rsi, %rsi
 712:
@@ -2920,11 +4074,11 @@ asff_mem_check_insn:
     # Any other 2-op instruction writing dst_reg (and xchg writing src_reg)
     movl  %r13d, %edi
     call  asff_mem_clear_reg
-    cmpl  $0, %ebx
+    testl %ebx, %ebx
     jl    .Lmci_done
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_xchg(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    .Lmci_done
     movl  %ebx, %edi
@@ -2937,43 +4091,43 @@ asff_mem_check_insn:
     xorl  %r14d, %r14d        # 1 = inc/dec, 2 = neg/not, 3 = set*
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_inc(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   81f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_dec(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   81f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_neg(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   82f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_not(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   82f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_set(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   83f
     # div/idiv/mul
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_div(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   88f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_idiv(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jnz   88f
     leaq  asff_saf_mnem(%rip), %rdi
     leaq  ms_mul(%rip), %rsi
-    call  std_starts_with
+    call  asff_scan_starts_with
     testl %eax, %eax
     jz    .Lmci_done
 88:
@@ -2982,7 +4136,7 @@ asff_mem_check_insn:
     xorl  %edi, %edi
     movl  %r12d, %esi
     call  asff_mem_check_deref
-    movl  $0, %edi
+    xorl  %edi, %edi
     call  asff_mem_clear_reg
     movl  $3, %edi
     call  asff_mem_clear_reg
@@ -3014,7 +4168,7 @@ asff_mem_check_insn:
 86:
     leaq  asff_saf_op1(%rip), %rdi
     call  asff_mem_reg_id
-    cmpl  $0, %eax
+    testl %eax, %eax
     jl    .Lmci_done
     cmpl  $1, %r14d
     jne   87f
@@ -3040,6 +4194,29 @@ asff_mem_check_insn:
 87:
     movl  %eax, %edi
     call  asff_mem_clear_reg
+    jmp   .Lmci_done
+
+.Lmci_indirect:
+    cmpq  $0, mem_narrow_mask(%rip)
+    je    .Lmci_done
+    leaq  asff_saf_op1(%rip), %rdi
+    cmpb  $'*', (%rdi)
+    jne   .Lmci_done
+    incq  %rdi
+    call  asff_mem_reg_id
+    testl %eax, %eax
+    jns   .Lmci_indirect_bit
+    leaq  asff_saf_op1(%rip), %rdi
+    call  asff_mem_parse_op
+    movl  mem_op_base(%rip), %eax
+    testl %eax, %eax
+    js    .Lmci_done
+.Lmci_indirect_bit:
+    movl  %eax, %ecx
+    movl  $1, %edi
+    shlq  %cl, %rdi
+    movl  %r12d, %esi
+    call  asff_mem_check_narrow
 
 .Lmci_done:
     popq  %r15
