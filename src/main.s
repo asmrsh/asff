@@ -8,9 +8,9 @@
 .include "clasm/ansi.inc"
 
 .section .rodata
-str_ver:        .asciz "asff 0.6.0 (x86_64-linux, pure x86_64 assembly, zero libc)\n"
+str_ver:        .asciz "asff 0.6.1 (x86_64-linux, pure x86_64 assembly, zero libc)\n"
 str_help:
-    .ascii "asff 0.6.0 — Rust-grade static memory safety, performance linter & formatter for x86_64 assembly\n"
+    .ascii "asff 0.6.1 — Rust-grade static memory safety, performance linter & formatter for x86_64 assembly\n"
     .ascii "Powered by std, clasm, toml (100% pure x86_64 assembly, zero libc)\n\n"
     .ascii "USAGE:\n"
     .ascii "  asff check [opts] [path]     Lint & verify .s/.inc/.asm files (default: .)\n"
