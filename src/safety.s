@@ -13,6 +13,7 @@
 #   S011  syscall executed without setting syscall number in %rax
 #   S012  Unmatched .if/.ifdef/.ifndef/.endif or .macro/.endm directive
 
+.include "gas-macros/branch.inc"
 .include "std/syscall.inc"
 .include "std/mem.inc"
 .include "std/io.inc"
@@ -302,12 +303,7 @@ asff_read_return_contract:
     jae   .Lret_contract_void
     movzbl (%rdi), %eax
     incq  %rdi
-    cmpb  $' ', %al
-    je    .Lret_contract_tail
-    cmpb  $'\t', %al
-    je    .Lret_contract_tail
-    cmpb  $'\r', %al
-    je    .Lret_contract_tail
+    gas_je_any b, %al, .Lret_contract_tail, $' ', $'\t', $'\r'
     ret
 .Lret_contract_void:
     movq  $1, asff_mem_returns_void(%rip)
@@ -719,10 +715,7 @@ asff_mark_edge_operand:
     movzbl (%rdi), %eax
     testl %eax, %eax
     jz    4f
-    cmpb  $' ', %al
-    je    2f
-    cmpb  $'\t', %al
-    je    2f
+    gas_je_any b, %al, 2f, $' ', $'\t'
     incq  %rdi
     jmp   1b
 2:
@@ -738,12 +731,7 @@ asff_mark_edge_operand:
     movzbl (%rsi), %eax
     testl %eax, %eax
     jz    31f
-    cmpb  $' ', %al
-    je    31f
-    cmpb  $'\t', %al
-    je    31f
-    cmpb  $';', %al
-    je    31f
+    gas_je_any b, %al, 31f, $' ', $'\t', $';'
     cmpb  $'e', %r9b
     jne   .Ledge_match_table
     cmpl  $0x664c2e2d, (%rsi) # "-.Lf" in .uleb128 .Ltmp...-.Lfunc_begin...
@@ -1157,14 +1145,8 @@ asff_is_bare_number:
     movzbl (%rcx), %eax
     testl %eax, %eax
     jz    .Lbn_yes
-    cmpl  $'(', %eax
-    je    .Lbn_no
-    cmpl  $':', %eax
-    je    .Lbn_no
-    cmpl  $'x', %eax
-    je    21f
-    cmpl  $'X', %eax
-    je    21f
+    gas_je_any l, %eax, .Lbn_no, $'(', $':'
+    gas_je_any l, %eax, 21f, $'x', $'X'
     cmpl  $'0', %eax
     jl    .Lbn_no
     cmpl  $'9', %eax
@@ -1216,10 +1198,7 @@ asff_saf_split_stmt:
     movzbl (%rsi), %eax
     testl %eax, %eax
     jz    19f
-    cmpl  $' ', %eax
-    je    19f
-    cmpl  $'\t', %eax
-    je    19f
+    gas_je_any l, %eax, 19f, $' ', $'\t'
     cmpq  $62, %rcx
     jge   11f
     # Lowercase ASCII A-Z
@@ -1638,10 +1617,7 @@ asff_safety_check_file:
     movzbl (%rdi), %eax
     testl %eax, %eax
     jz    .Lp1_next
-    cmpl  $' ', %eax
-    je    12f
-    cmpl  $'\t', %eax
-    je    12f
+    gas_je_any l, %eax, 12f, $' ', $'\t'
     incq  %rdi
     jmp   11b
 12:
@@ -1659,10 +1635,7 @@ asff_safety_check_file:
     movzbl (%rdi,%rdx,1), %eax
     testl %eax, %eax
     jz    15f
-    cmpl  $' ', %eax
-    je    15f
-    cmpl  $'\t', %eax
-    je    15f
+    gas_je_any l, %eax, 15f, $' ', $'\t'
     cmpl  $',', %eax
     je    15f
     incq  %rdx
@@ -1699,10 +1672,7 @@ asff_safety_check_file:
     jz    .Lp1_next
     cmpl  $':', %eax
     je    22f
-    cmpl  $' ', %eax
-    je    .Lp1_next
-    cmpl  $'\t', %eax
-    je    .Lp1_next
+    gas_je_any l, %eax, .Lp1_next, $' ', $'\t'
     incq  %rdx
     jmp   21b
 22:
@@ -1766,10 +1736,7 @@ asff_safety_check_file:
     movzbl (%rsi), %eax
     testl %eax, %eax
     jz    .Lp2_next
-    cmpl  $' ', %eax
-    je    101f
-    cmpl  $'\t', %eax
-    je    101f
+    gas_je_any l, %eax, 101f, $' ', $'\t'
     cmpl  $';', %eax
     jne   102f
 101:
@@ -1830,10 +1797,7 @@ asff_safety_check_file:
     jz    .Lp2_not_label
     cmpl  $':', %eax
     je    .Lp2_is_label
-    cmpl  $' ', %eax
-    je    .Lp2_not_label
-    cmpl  $'\t', %eax
-    je    .Lp2_not_label
+    gas_je_any l, %eax, .Lp2_not_label, $' ', $'\t'
     incq  %rcx
     jmp   .Lp2_scan_lbl
 

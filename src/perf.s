@@ -9,6 +9,7 @@
 #   P007  Zero-offset `leaq (%r64), %r64` used as register copy -> use `movq`
 #   P008  Redundant `jmp` to immediately following label
 
+.include "gas-macros/branch.inc"
 .include "std/mem.inc"
 .include "std/io.inc"
 .include "include/scan_ops.inc"
@@ -428,10 +429,7 @@ asff_perf_flags_live:
     cmpq  %rbx, %rcx
     jge   .Lfl_next
     movzbl (%rcx), %eax
-    cmpl  $' ', %eax
-    je    31f
-    cmpl  $'\t', %eax
-    je    31f
+    gas_je_any l, %eax, 31f, $' ', $'\t'
     cmpl  $'\r', %eax
     jne   4f
 31:
@@ -449,16 +447,7 @@ asff_perf_flags_live:
     cmpq  %rbx, %rcx
     jge   52f
     movzbl (%rcx), %eax
-    cmpl  $' ', %eax
-    je    52f
-    cmpl  $'\t', %eax
-    je    52f
-    cmpl  $'\r', %eax
-    je    52f
-    cmpl  $'#', %eax
-    je    52f
-    cmpl  $';', %eax
-    je    52f
+    gas_je_any l, %eax, 52f, $' ', $'\t', $'\r', $'#', $';'
     cmpq  $60, %rdx
     jge   52f
     movb  %al, (%rdi,%rdx,1)
@@ -611,14 +600,7 @@ asff_perf_flags_live:
     jz    .Lfl_dead
     cmpb  $0, 1(%rdi)
     jne   61f
-    cmpb  $'q', %al
-    je    .Lfl_dead
-    cmpb  $'l', %al
-    je    .Lfl_dead
-    cmpb  $'w', %al
-    je    .Lfl_dead
-    cmpb  $'b', %al
-    je    .Lfl_dead
+    gas_je_any b, %al, .Lfl_dead, $'q', $'l', $'w', $'b'
 61:
     addq  $8, %r8
     jmp   6b
@@ -689,10 +671,7 @@ asff_perf_next_label_matches:
     cmpq  %rbx, %rcx
     jge   .Lnl_skip
     movzbl (%rcx), %eax
-    cmpl  $' ', %eax
-    je    31f
-    cmpl  $'\t', %eax
-    je    31f
+    gas_je_any l, %eax, 31f, $' ', $'\t'
     cmpl  $'\r', %eax
     jne   4f
 31:
@@ -710,14 +689,7 @@ asff_perf_next_label_matches:
     cmpq  %rbx, %rcx
     jge   6f
     movzbl (%rcx), %eax
-    cmpl  $' ', %eax
-    je    6f
-    cmpl  $'\t', %eax
-    je    6f
-    cmpl  $'\r', %eax
-    je    6f
-    cmpl  $'#', %eax
-    je    6f
+    gas_je_any l, %eax, 6f, $' ', $'\t', $'\r', $'#'
     cmpq  $120, %rdx
     jge   6f
     movb  %al, (%rdi,%rdx,1)

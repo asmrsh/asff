@@ -1,6 +1,7 @@
 # src/ignore.s — Pure x86_64 `.gitignore` + Regex file matcher for asff
 # Zero libc, zero heap allocation, SysV AMD64 ABI compliant.
 
+.include "gas-macros/branch.inc"
 .include "std/syscall.inc"
 .include "std/mem.inc"
 .include "std/io.inc"
@@ -127,10 +128,7 @@ asff_ignore_load_dir:
     cmpq  %r14, %r13
     jle   7f
     movzbl -1(%r13), %eax
-    cmpl  $'\r', %eax
-    je    61f
-    cmpl  $' ', %eax
-    je    61f
+    gas_je_any l, %eax, 61f, $'\r', $' '
     cmpl  $'\t', %eax
     jne   7f
 61:

@@ -5,6 +5,7 @@
 # Never modifies lines annotated with `# asff: allow` / `# noqa`,
 # multi-statement `;` lines, label lines, macro bodies, or non-code sections.
 
+.include "gas-macros/branch.inc"
 .include "std/mem.inc"
 .include "std/io.inc"
 .include "include/scan_ops.inc"
@@ -283,10 +284,7 @@ fx_parse_insn:
     movzbl (%rsi), %eax
     testl %eax, %eax
     jz    2f
-    cmpl  $' ', %eax
-    je    2f
-    cmpl  $'\t', %eax
-    je    2f
+    gas_je_any l, %eax, 2f, $' ', $'\t'
     cmpq  $62, %rcx
     jge   2f
     movb  %al, (%rdi,%rcx,1)

@@ -1,6 +1,7 @@
 # src/engine.s — Pure x86_64 assembly linter & formatter engine for asff
 # Rules: W001, W002, W003, W004, N001, I001
 
+.include "gas-macros/branch.inc"
 .include "std/syscall.inc"
 .include "std/mem.inc"
 .include "std/io.inc"
@@ -540,10 +541,7 @@ asff_detect_non_gas:
     cmpq  %rbx, %rdx
     jge   82f
     movzbl (%rdx), %edx
-    cmpl  $'r', %edx
-    je    80f
-    cmpl  $'e', %edx
-    je    80f
+    gas_je_any l, %edx, 80f, $'r', $'e'
     cmpl  $'x', %edx
     jne   82f
 80:
@@ -1086,12 +1084,7 @@ asff_check_file:
     cmpq  %rcx, %rdi
     jge   722f
     movzbl (%rdi), %eax
-    cmpl  $' ', %eax
-    je    722f
-    cmpl  $'\t', %eax
-    je    722f
-    cmpl  $'#', %eax
-    je    722f
+    gas_je_any l, %eax, 722f, $' ', $'\t', $'#'
     cmpl  $126, %edx
     jge   722f
     movb  %al, (%rsi,%rdx,1)
@@ -1272,10 +1265,7 @@ asff_format_file:
     cmpq  %r14, %rdx
     jle   4f
     movzbl -1(%rdx), %eax
-    cmpl  $'\r', %eax
-    je    31f
-    cmpl  $' ', %eax
-    je    31f
+    gas_je_any l, %eax, 31f, $'\r', $' '
     cmpl  $'\t', %eax
     jne   4f
 31:

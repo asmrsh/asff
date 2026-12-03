@@ -13,6 +13,7 @@
 #   M011  In-place pointer truncation or address formed from a narrowed pointer copy
 #   M012  Runtime W^X violation (`mmap`/`mprotect` with `PROT_WRITE | PROT_EXEC`)
 
+.include "gas-macros/branch.inc"
 .include "std/mem.inc"
 .include "std/io.inc"
 .include "include/scan_ops.inc"
@@ -288,10 +289,7 @@ asff_mem_reg_id:
     cmpb  $'r', 1(%r12)
     jne   .Lmri_tbl
     movzbl 2(%r12), %eax
-    cmpl  $'8', %eax
-    je    .Lmri_r89
-    cmpl  $'9', %eax
-    je    .Lmri_r89
+    gas_je_any l, %eax, .Lmri_r89, $'8', $'9'
     cmpl  $'1', %eax
     jne   .Lmri_tbl
     movzbl 3(%r12), %ecx
@@ -301,10 +299,7 @@ asff_mem_reg_id:
     movzbl 4(%r12), %edx
     testl %edx, %edx
     jz    1f
-    cmpl  $'d', %edx
-    je    2f
-    cmpl  $'w', %edx
-    je    2f
+    gas_je_any l, %edx, 2f, $'d', $'w'
     cmpl  $'b', %edx
     jne   .Lmri_none
 2:
@@ -321,10 +316,7 @@ asff_mem_reg_id:
     movzbl 3(%r12), %edx
     testl %edx, %edx
     jz    3f
-    cmpl  $'d', %edx
-    je    4f
-    cmpl  $'w', %edx
-    je    4f
+    gas_je_any l, %edx, 4f, $'d', $'w'
     cmpl  $'b', %edx
     jne   .Lmri_none
 4:
@@ -490,10 +482,7 @@ asff_mem_parse_op:
 
     # Check if prefix starts with identifier char (A-Z, a-z, _, .)
     movzbl (%r12), %eax
-    cmpl  $'_', %eax
-    je    31f
-    cmpl  $'.', %eax
-    je    31f
+    gas_je_any l, %eax, 31f, $'_', $'.'
     cmpl  $'A', %eax
     jl    32f
     cmpl  $'Z', %eax
@@ -511,14 +500,7 @@ asff_mem_parse_op:
     cmpq  %rbx, %rsi
     jge   312f
     movzbl (%rsi), %eax
-    cmpl  $'+', %eax
-    je    312f
-    cmpl  $'-', %eax
-    je    312f
-    cmpl  $' ', %eax
-    je    312f
-    cmpl  $'\t', %eax
-    je    312f
+    gas_je_any l, %eax, 312f, $'+', $'-', $' ', $'\t'
     cmpq  $62, %rcx
     jge   312f
     movb  %al, (%rdi,%rcx,1)
@@ -585,12 +567,7 @@ asff_mem_parse_op:
     jz    43f
     cmpl  $',', %eax
     je    43f
-    cmpl  $')', %eax
-    je    43f
-    cmpl  $' ', %eax
-    je    43f
-    cmpl  $'\t', %eax
-    je    43f
+    gas_je_any l, %eax, 43f, $')', $' ', $'\t'
     cmpq  $30, %rcx
     jge   421f
     movb  %al, (%rdi,%rcx,1)
@@ -646,12 +623,7 @@ asff_mem_parse_op:
     jz    50f
     cmpl  $',', %eax
     je    50f
-    cmpl  $')', %eax
-    je    50f
-    cmpl  $' ', %eax
-    je    50f
-    cmpl  $'\t', %eax
-    je    50f
+    gas_je_any l, %eax, 50f, $')', $' ', $'\t'
     cmpq  $30, %rcx
     jge   491f
     movb  %al, (%rdi,%rcx,1)
@@ -1482,10 +1454,7 @@ asff_mem_copy_line_kind:
 .Lcopy_kind_trailing:
     movzbl (%rcx), %eax
     incq  %rcx
-    cmpb  $' ', %al
-    je    .Lcopy_kind_trailing
-    cmpb  $'\t', %al
-    je    .Lcopy_kind_trailing
+    gas_je_any b, %al, .Lcopy_kind_trailing, $' ', $'\t'
     testl %eax, %eax
     jnz   .Lcopy_kind_unsupported
     movl  $1, %eax
@@ -1554,12 +1523,7 @@ asff_mem_copy_forward_target:
 # Scalar AT&T suffix accepted by the branch walker.
 asff_mem_copy_scalar_suffix:
     movl  $1, %eax
-    cmpl  $'b', %edi
-    je    1f
-    cmpl  $'w', %edi
-    je    1f
-    cmpl  $'l', %edi
-    je    1f
+    gas_je_any l, %edi, 1f, $'b', $'w', $'l'
     xorl  %eax, %eax
     cmpl  $'q', %edi
     sete  %al
@@ -2269,10 +2233,7 @@ asff_mem_pass1_line:
     jz    30f
     cmpl  $':', %eax
     je    22f
-    cmpl  $' ', %eax
-    je    30f
-    cmpl  $'\t', %eax
-    je    30f
+    gas_je_any l, %eax, 30f, $' ', $'\t'
     incq  %rdx
     jmp   21b
 22:
@@ -2398,10 +2359,7 @@ asff_mem_pass1_line:
     movzbl (%r13), %eax
     testl %eax, %eax
     jz    .Lmp1_done
-    cmpl  $' ', %eax
-    je    312f
-    cmpl  $'\t', %eax
-    je    312f
+    gas_je_any l, %eax, 312f, $' ', $'\t'
     incq  %r13
     jmp   311b
 312:
@@ -3600,10 +3558,7 @@ asff_mem_check_insn:
     testl %ebx, %ebx
     jl    669f
     movzbl asff_saf_mnem+3(%rip), %eax
-    cmpb  $'z', %al
-    je    669f
-    cmpb  $'s', %al
-    je    669f
+    gas_je_any b, %al, 669f, $'z', $'s'
 
     # A non-destructive copy can be an intentional integer extraction.
     leaq  asff_saf_op1(%rip), %rdi
