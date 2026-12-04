@@ -70,7 +70,7 @@ s_start:    .asciz "_start"
 s_\name: .asciz "\name"
 .endr
 s_gas_clear_qwords: .asciz "gas_clear_qwords"
-.irp name, gas_save_args, gas_call_addr, gas_test_cstr, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
+.irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
 s_\name: .asciz "\name"
 .endr
 .equ GAS_ARG_COUNT, 6
@@ -79,6 +79,23 @@ gas_arg_names: .ascii "first\0\0\0second\0\0third\0\0\0fourth\0\0fifth\0\0\0sixt
 gas_arg_sources: .ascii "%rdi%rsi%rdx%rcx%r8\0%r9\0"
 gas_branch_names: .ascii "width\0\0\0value\0\0\0space\0\0\0other\0\0\0"
 gas_call_names: .ascii "address\0callee\0\0"
+gas_index_names: .ascii "table\0\0\0shift\0\0\0index\0\0\0result\0\0"
+gas_index_copy_names: .ascii "table\0\0\0shift\0\0\0index\0\0\0scratch\0result\0\0"
+# Each step contains an opcode, two argument slots, and a final-step marker.
+.macro index_step opcode, source, destination, last=0
+    .ascii "\opcode"
+    .byte \source, \destination, \last, 0
+.endm
+gas_index_steps:
+    index_step shlq, 1, 2
+    index_step leaq, 0, 3
+    index_step addq, 2, 3, 1
+gas_index_copy_steps:
+    index_step movq, 2, 3
+    index_step shlq, 1, 3
+    index_step leaq, 0, 4
+    index_step addq, 3, 4, 1
+.purgem index_step
 str_branch_names: .ascii "input\0\0\0target\0\0aliases\0"
 s_rip_address: .asciz "(%rip)"
 s_gas_test: .asciz "gas_test_"
@@ -158,6 +175,7 @@ saf_clear_cursor: .space 8
 saf_args_pending: .space 8
 saf_macro_args: .space GAS_ARG_COUNT*GAS_ARG_SLOT
 saf_branch_step: .space 8
+saf_index_step: .space 8
 saf_follow_mnem: .space 8
 saf_follow_operand: .space 8
 saf_str_branch: .space 8
@@ -1551,7 +1569,7 @@ asff_safety_check_file:
     clear_qwords saf_sp_delta, saf_saved_mask, saf_clob_warned, saf_push_depth, asff_saf_stack_unknown
     clear_qwords saf_cfi_active, saf_probe_cfi, saf_bsnap_cnt, saf_sc_taint, saf_sc_defined
     clear_qwords saf_rdx_ready, saf_rax_ready
-    clear_qwords saf_clear_cursor, saf_args_pending, saf_branch_step, saf_follow_mnem, saf_str_branch
+    clear_qwords saf_clear_cursor, saf_args_pending, saf_branch_step, saf_index_step, saf_follow_mnem, saf_str_branch
 
     movq  0(%rsp), %r14
     movq  8(%rsp), %r15
@@ -1591,6 +1609,8 @@ asff_safety_check_file:
     jne   .Lp2_str_branch_jump
     cmpq  $0, saf_branch_step(%rip)
     jne   .Lp2_space_tab_next
+    cmpq  $0, saf_index_step(%rip)
+    jne   .Lp2_index_next
     cmpq  $0, saf_clear_cursor(%rip)
     jne   .Lp2_clear_next
     cmpq  $0, saf_args_pending(%rip)
@@ -2115,7 +2135,7 @@ asff_safety_check_file:
     call  asff_saf_test_branch
     gas_test_jnz l, %eax, .Lp2_test_branch
     call  asff_saf_space_tab_start
-    gas_test_jz q, %rsi, .Lp2_plain_insn
+    gas_test_jz q, %rsi, .Lp2_try_index
     call  asff_saf_read_space_tab
     gas_test_jz l, %eax, .Lp2_next_stmt
     movq  $4, saf_branch_step(%rip)
@@ -2147,6 +2167,65 @@ asff_safety_check_file:
     leaq  saf_macro_args+2*GAS_ARG_SLOT(%rip), %rsi
 .Lp2_space_tab_target:
     gas_call_addr saf_op1, mem_strcpy
+    jmp   .Lp2_plain_insn
+
+.Lp2_try_index:
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_gas_index_addr
+    jz    .Lp2_try_index_copy
+    leaq  saf_line_buf+14(%rip), %rsi
+    leaq  gas_index_names(%rip), %rdi
+    movl  $4, %edx
+    call  asff_saf_read_macro_args
+    leaq  gas_index_steps(%rip), %rdx
+    movl  $15, %ecx
+    jmp   .Lp2_index_start
+.Lp2_try_index_copy:
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_gas_index_addr_copy
+    jz    .Lp2_plain_insn
+    leaq  saf_line_buf+19(%rip), %rsi
+    leaq  gas_index_copy_names(%rip), %rdi
+    movl  $5, %edx
+    call  asff_saf_read_macro_args
+    leaq  gas_index_copy_steps(%rip), %rdx
+    movl  $31, %ecx
+.Lp2_index_start:
+    movq  saf_args_pending(%rip), %rax
+    clear_qwords saf_args_pending
+    cmpq  %rcx, %rax
+    jne   .Lp2_next_stmt
+    movq  %rdx, saf_index_step(%rip)
+.Lp2_index_next:
+    movq  saf_index_step(%rip), %rdx
+    movl  (%rdx), %eax
+    movq  %rax, saf_mnem(%rip)
+    movzbl 4(%rdx), %eax
+    imulq $GAS_ARG_SLOT, %rax, %rax
+    leaq  saf_macro_args(%rip), %rsi
+    addq  %rax, %rsi
+    gas_call_addr saf_op1, mem_strcpy
+    # The table operand becomes a RIP-relative memory expression for leaq.
+    cmpl  $0x7161656c, saf_mnem(%rip)
+    jne   .Lp2_index_dst
+    leaq  saf_op1+GAS_ARG_SLOT-7(%rip), %rdx
+    cmpq  %rdx, %rax
+    cmovaq %rdx, %rax
+    movq  %rax, %rdi
+    leaq  s_rip_address(%rip), %rsi
+    call  mem_strcpy
+.Lp2_index_dst:
+    movq  saf_index_step(%rip), %rdx
+    movzbl 5(%rdx), %eax
+    imulq $GAS_ARG_SLOT, %rax, %rax
+    leaq  saf_macro_args(%rip), %rsi
+    addq  %rax, %rsi
+    xorl  %eax, %eax
+    cmpb  $0, 6(%rdx)
+    leaq  8(%rdx), %rdx
+    cmovneq %rax, %rdx
+    movq  %rdx, saf_index_step(%rip)
+    gas_call_addr saf_op2, mem_strcpy
     jmp   .Lp2_plain_insn
 
 .Lp2_test_branch:
@@ -2182,6 +2261,7 @@ asff_safety_check_file:
     movq  saf_clear_cursor(%rip), %rdx
     orq   saf_args_pending(%rip), %rdx
     orq   saf_branch_step(%rip), %rdx
+    orq   saf_index_step(%rip), %rdx
     orq   saf_follow_mnem(%rip), %rdx
     orq   saf_str_branch(%rip), %rdx
     je    .Lp2_set_lookahead

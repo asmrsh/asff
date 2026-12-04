@@ -249,6 +249,25 @@ sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/value=%dil/value=%cl/
     "$TMP/test-jz.s" > "$TMP/test-jz-taint.s"
 expect_rule "test-jz-tainted-register" "S004" "$TMP/test-jz-taint.s" --no-asm
 
+cat > "$TMP/index-address.s" <<'EOF'
+.text
+.globl asff_index_address
+asff_index_address:
+    gas_index_addr table, $3, %rdi, %rax
+    gas_index_addr_copy result=%rax, scratch=%rdx, index=%rsi, shift=$3, table=table
+    ret
+EOF
+expect_clean "index-address-positional-and-keyword" "$TMP/index-address.s" --no-asm
+sed -e '/^asff_index_address:$/a\    movq $39, %rax\n    syscall' -e 's/\$3, %rdi/\$3, %rcx/' \
+    "$TMP/index-address.s" > "$TMP/index-address-taint.s"
+expect_rule "index-address-checks-index-read" "S004" "$TMP/index-address-taint.s" --no-asm
+sed -e '/^asff_index_address:$/a\    movq $39, %rax\n    syscall' -e 's/shift=\$3/shift=%cl/' \
+    "$TMP/index-address.s" > "$TMP/index-address-shift-taint.s"
+expect_rule "index-address-copy-checks-shift-read" "S004" "$TMP/index-address-shift-taint.s" --no-asm
+sed -e '/^asff_index_address:$/a\    movq $39, %rax\n    syscall' -e 's/scratch=%rdx/scratch=%rcx/' \
+    "$TMP/index-address.s" > "$TMP/index-address-scratch-overwrite.s"
+expect_clean "index-address-copy-writes-scratch-before-read" "$TMP/index-address-scratch-overwrite.s" --no-asm
+
 cat > "$TMP/address-call.s" <<'EOF'
 .macro gas_call_addr address, callee
     leaq \address(%rip), %rdi
