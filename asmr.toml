@@ -16,7 +16,7 @@ description = "Extremely fast assembly linter & formatter (Ruff for assembly), w
 
 [reuse.includes]
 "clasm/ansi.inc" = ["clasm_print_err", "clasm_print_ok"]
-"clasm/args.inc" = ["clasm_has_flag", "clasm_is_flag", "clasm_parse_argc_argv", "clasm_streq"]
+"clasm/args.inc" = ["clasm_has_flag", "clasm_is_flag", "clasm_parse_argc_argv"]
 "gas-macros/branch.inc" = ["gas_je_any", "gas_je_space_tab"]
 "gas-macros/stack.inc" = ["gas_push", "gas_pop"]
 "linux/errno.inc" = ["LINUX_EINTR"]

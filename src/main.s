@@ -3,6 +3,7 @@
 
 .include "std/syscall.inc"
 .include "std/io.inc"
+.include "mem/mem.inc"
 .include "clasm/args.inc"
 .include "clasm/ansi.inc"
 
@@ -94,7 +95,7 @@ asff_g_envp:    .space 8
 .macro asff_match_command command, handler
     movq  %r12, %rdi
     leaq  \command(%rip), %rsi
-    call  clasm_streq
+    call  mem_streq
     testl %eax, %eax
     jnz   \handler
 .endm
