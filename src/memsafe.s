@@ -13,6 +13,7 @@
 #   M011  In-place pointer truncation or address formed from a narrowed pointer copy
 #   M012  Runtime W^X violation (`mmap`/`mprotect` with `PROT_WRITE | PROT_EXEC`)
 
+.include "asmr-reuse/gas-macros/gas_test_js.inc"
 .include "asmr-reuse/gas-macros/gas_test_jnz.inc"
 .include "asmr-reuse/gas-macros/gas_test_jz.inc"
 .include "asmr-reuse/gas-macros/gas_call_addr.inc"
@@ -1312,8 +1313,7 @@ asff_mem_copy_forward_target:
     gas_test_jz q, %rax, .Lcopy_target_fail
     movq  %rax, %r12
     call  asff_mem_copy_line_kind
-    testl %eax, %eax
-    js    .Lcopy_target_fail
+    gas_test_js l, %eax, .Lcopy_target_fail
     jz    .Lcopy_target_next
     leaq  mem_copy_stmt+64(%rip), %rsi
     leaq  mem_copy_line(%rip), %rdi
@@ -1480,8 +1480,7 @@ asff_mem_local_byte_copy:
     movl  %eax, 0(%rsp)       # signed source byte width
     gas_call_addr asff_saf_op2, asff_mem_reg_id
     movslq %eax, %r14
-    testl %eax, %eax
-    js    .Llocal_copy_xmm
+    gas_test_js l, %eax, .Llocal_copy_xmm
     gas_je_any l, %eax, .Llocal_copy_no, $6, $7  # frame and stack pointer writes are value uses
     jmp   .Llocal_copy_begin
 .Llocal_copy_xmm:
@@ -1502,8 +1501,7 @@ asff_mem_local_byte_copy:
     cmpb  $0, (%rdi)
     je    .Llocal_copy_line
     call  asff_mem_copy_line_kind
-    testl %eax, %eax
-    js    .Llocal_copy_no
+    gas_test_js l, %eax, .Llocal_copy_no
     jz    .Llocal_copy_parse
     cmpl  $0, 8(%rsp)
     jne   .Llocal_copy_line
@@ -1618,8 +1616,7 @@ asff_mem_local_byte_copy:
     gas_test_jnz l, %eax, .Llocal_copy_no
     leaq  mem_copy_stmt+256(%rip), %rdi
     call  asff_mem_reg_id
-    testl %eax, %eax
-    js    .Llocal_copy_line
+    gas_test_js l, %eax, .Llocal_copy_line
     cmpl  $7, %eax
     je    .Llocal_copy_no
     btsl  %eax, %ebx
@@ -1640,8 +1637,7 @@ asff_mem_local_byte_copy:
     cmpb  $0, mem_op_sym(%rip)
     jne   .Llocal_copy_no
     movq  mem_op_base(%rip), %rcx
-    testq %rcx, %rcx
-    js    .Llocal_copy_no
+    gas_test_js q, %rcx, .Llocal_copy_no
     cmpq  $6, %rcx
     je    .Llocal_copy_no
     cmpq  $7, %rcx
@@ -1667,8 +1663,7 @@ asff_mem_local_byte_copy:
     leaq  mem_copy_stmt+256(%rip), %rdi
     call  asff_mem_rsp_displacement
     gas_test_jz l, %edx, .Llocal_copy_no
-    testq %rax, %rax
-    js    .Llocal_copy_no
+    gas_test_js q, %rax, .Llocal_copy_no
     cmpq  $512, %rax
     jae   .Llocal_copy_after_store
     movq  asff_saf_lineno(%rip), %rax
@@ -1730,8 +1725,7 @@ asff_mem_is_qword_move:
 asff_mem_stack_ptr_store:
     gas_push rbx
     movq  mem_op_base(%rip), %rcx
-    testq %rcx, %rcx
-    js    .Lspstore_done
+    gas_test_js q, %rcx, .Lspstore_done
     cmpq  $7, %rcx
     je    .Lspstore_rsp
     cmpq  $6, %rcx
@@ -1774,8 +1768,7 @@ asff_mem_stack_ptr_store:
     gas_call_addr asff_saf_op2, asff_mem_rsp_displacement
     gas_test_jz l, %edx, .Lspstore_clear
     gas_call_addr asff_saf_op1, asff_mem_reg_id
-    testl %eax, %eax
-    js    .Lspstore_done
+    gas_test_js l, %eax, .Lspstore_done
     cmpl  $7, %eax
     je    .Lspstore_mark
     btq   %rax, mem_stack_ptr_mask(%rip)
@@ -2866,8 +2859,7 @@ asff_mem_check_insn:
     call  asff_mem_check_deref
     gas_pop rdi
     call  asff_mem_reg_id
-    testl %eax, %eax
-    js    .Lmci_cas_acc
+    gas_test_js l, %eax, .Lmci_cas_acc
     movl  %eax, %edi
     call  asff_mem_clear_reg
 .Lmci_cas_acc:
@@ -2958,8 +2950,7 @@ asff_mem_check_insn:
     call  asff_mem_check_deref
     movq  %r15, %rdi
     call  asff_mem_reg_id
-    testl %eax, %eax
-    js    .Lmci_done
+    gas_test_js l, %eax, .Lmci_done
     movl  %eax, %edi
     call  asff_mem_clear_reg
     jmp   .Lmci_done
@@ -3028,8 +3019,7 @@ asff_mem_check_insn:
     scan_prefix ms_xchg
     jz    .Lmci_done
     gas_call_addr asff_saf_op1, asff_mem_reg_id
-    testl %eax, %eax
-    js    .Lmci_done
+    gas_test_js l, %eax, .Lmci_done
     movl  %eax, %edi
     call  asff_mem_clear_reg
     jmp   .Lmci_done
@@ -3375,8 +3365,7 @@ asff_mem_check_insn:
     notq  %rdx
     andq  %rdx, mem_null_mask(%rip)
     andq  %rdx, mem_unchecked_mask(%rip)
-    testl %ebx, %ebx
-    js    .Lmci_add_imm
+    gas_test_js l, %ebx, .Lmci_add_imm
     andq  %rdx, mem_narrow_mask(%rip)
 .Lmci_add_imm:
     movslq %r13d, %rax
@@ -3528,8 +3517,7 @@ asff_mem_check_insn:
     jns   .Lmci_indirect_bit
     gas_call_addr asff_saf_op1, asff_mem_parse_op
     movl  mem_op_base(%rip), %eax
-    testl %eax, %eax
-    js    .Lmci_done
+    gas_test_js l, %eax, .Lmci_done
 .Lmci_indirect_bit:
     movl  %eax, %ecx
     movl  $1, %edi

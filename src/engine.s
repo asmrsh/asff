@@ -1,6 +1,7 @@
 # src/engine.s — Pure x86_64 assembly linter & formatter engine for asff
 # Rules: W001, W002, W003, W004, N001, I001
 
+.include "asmr-reuse/gas-macros/gas_test_js.inc"
 .include "asmr-reuse/gas-macros/gas_test_jnz.inc"
 .include "asmr-reuse/gas-macros/gas_test_jz.inc"
 .include "asmr-reuse/gas-macros/gas_call_addr.inc"
@@ -642,8 +643,7 @@ eng_load_file:
     movq  %r12, %rdi
     leaq  eng_stat_buf(%rip), %rsi
     syscall
-    testq %rax, %rax
-    js    .Lelf_read
+    gas_test_js q, %rax, .Lelf_read
     movq  eng_stat_buf+48(%rip), %rax
     cmpq  $262140, %rax
     jle   .Lelf_read
@@ -687,22 +687,19 @@ asff_as_start:
     movl  $ASFF_MFD_CLOEXEC, %esi
     movl  $ASFF_SYS_MEMFD_CREATE, %eax
     syscall
-    testq %rax, %rax
-    js    .Las_start_done
+    gas_test_js q, %rax, .Las_start_done
     movq  %rax, %rbx
     cmpq  $3, %rbx
     jb    .Las_start_close
     movl  $STD_SYS_FORK, %eax
     syscall
-    testq %rax, %rax
-    js    .Las_start_close
+    gas_test_js q, %rax, .Las_start_close
     jnz   .Las_start_parent
     movq  %rbx, %rdi
     movl  $STD_STDERR, %esi
     movl  $STD_SYS_DUP2, %eax
     syscall
-    testq %rax, %rax
-    js    .Las_start_exit
+    gas_test_js q, %rax, .Las_start_exit
     leaq  path_as(%rip), %rdi
     leaq  eng_as_argv(%rip), %rsi
     movq  asff_g_envp(%rip), %rdx
@@ -741,8 +738,7 @@ asff_as_finish:
     cmpq  $-LINUX_EINTR, %rax
     je    .Las_wait
     movl  $1, %ebx
-    testq %rax, %rax
-    js    .Las_rewind
+    gas_test_js q, %rax, .Las_rewind
     cmpl  $0, (%rsp)
     setne %bl
 .Las_rewind:
@@ -751,8 +747,7 @@ asff_as_finish:
     xorl  %edx, %edx
     movl  $LINUX_LSEEK, %eax
     syscall
-    testq %rax, %rax
-    js    .Las_finish_close
+    gas_test_js q, %rax, .Las_finish_close
 .Las_read:
     movq  %r13, %rdi
     leaq  eng_as_log_buf(%rip), %rsi
@@ -846,8 +841,7 @@ asff_check_file:
     movq  eng_out_ptr(%rip), %rsi
     movq  %r14, %rdx
     call  std_write_file
-    testq %rax, %rax
-    js    .Lchk_fix_write_error
+    gas_test_js q, %rax, .Lchk_fix_write_error
     addq  %r15, eng_fixed_cnt(%rip)
     incq  eng_fixed_files(%rip)
     movq  %r14, %r13
