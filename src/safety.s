@@ -70,7 +70,7 @@ s_start:    .asciz "_start"
 s_\name: .asciz "\name"
 .endr
 s_gas_clear_qwords: .asciz "gas_clear_qwords"
-.irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
+.irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
 s_\name: .asciz "\name"
 .endr
 .equ GAS_ARG_COUNT, 6
@@ -176,6 +176,8 @@ saf_args_pending: .space 8
 saf_macro_args: .space GAS_ARG_COUNT*GAS_ARG_SLOT
 saf_branch_step: .space 8
 saf_index_step: .space 8
+saf_case_cursor: .space 8
+saf_case_width: .space 1
 saf_follow_mnem: .space 8
 saf_follow_operand: .space 8
 saf_str_branch: .space 8
@@ -1495,6 +1497,8 @@ asff_safety_check_file:
 .Lp1_try_space_tab:
     call  asff_saf_test_branch
     gas_test_jnz l, %eax, .Lp1_test_branch
+    call  asff_saf_case_begin
+    gas_test_jnz l, %eax, .Lp1_case_next
     call  asff_saf_space_tab_start
     gas_test_jnz q, %rsi, .Lp1_space_tab
 .Lp1_chk_branch:
@@ -1524,6 +1528,12 @@ asff_safety_check_file:
     leaq  saf_macro_args+2*GAS_ARG_SLOT(%rip), %rdi
     call  asff_mark_known_label
     jmp   .Lp1_next
+.Lp1_case_next:
+    call  asff_saf_case_next
+    gas_test_jz l, %eax, .Lp1_next
+    leaq  saf_op2(%rip), %rdi
+    call  asff_mark_known_label
+    jmp   .Lp1_case_next
 .Lp1_space_tab:
     call  asff_saf_read_space_tab
     gas_test_jz l, %eax, .Lp1_next
@@ -1569,7 +1579,7 @@ asff_safety_check_file:
     clear_qwords saf_sp_delta, saf_saved_mask, saf_clob_warned, saf_push_depth, asff_saf_stack_unknown
     clear_qwords saf_cfi_active, saf_probe_cfi, saf_bsnap_cnt, saf_sc_taint, saf_sc_defined
     clear_qwords saf_rdx_ready, saf_rax_ready
-    clear_qwords saf_clear_cursor, saf_args_pending, saf_branch_step, saf_index_step, saf_follow_mnem, saf_str_branch
+    clear_qwords saf_clear_cursor, saf_args_pending, saf_branch_step, saf_index_step, saf_case_cursor, saf_follow_mnem, saf_str_branch
 
     movq  0(%rsp), %r14
     movq  8(%rsp), %r15
@@ -1611,6 +1621,8 @@ asff_safety_check_file:
     jne   .Lp2_space_tab_next
     cmpq  $0, saf_index_step(%rip)
     jne   .Lp2_index_next
+    cmpq  $0, saf_case_cursor(%rip)
+    jne   .Lp2_case_next
     cmpq  $0, saf_clear_cursor(%rip)
     jne   .Lp2_clear_next
     cmpq  $0, saf_args_pending(%rip)
@@ -2134,6 +2146,8 @@ asff_safety_check_file:
 .Lp2_try_space_tab:
     call  asff_saf_test_branch
     gas_test_jnz l, %eax, .Lp2_test_branch
+    call  asff_saf_case_begin
+    gas_test_jnz l, %eax, .Lp2_case_next
     call  asff_saf_space_tab_start
     gas_test_jz q, %rsi, .Lp2_try_index
     call  asff_saf_read_space_tab
@@ -2167,6 +2181,23 @@ asff_safety_check_file:
     leaq  saf_macro_args+2*GAS_ARG_SLOT(%rip), %rsi
 .Lp2_space_tab_target:
     gas_call_addr saf_op1, mem_strcpy
+    jmp   .Lp2_plain_insn
+
+.Lp2_case_next:
+    call  asff_saf_case_next
+    gas_test_jz l, %eax, .Lp2_next_stmt
+    leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rdi
+    leaq  saf_op2(%rip), %rsi
+    call  mem_strcpy
+    leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rax
+    movq  %rax, saf_follow_operand(%rip)
+    movq  $0x656a, saf_follow_mnem(%rip)  # je
+    movl  $0x00706d63, saf_mnem(%rip)    # cmp
+    movzbl saf_case_width(%rip), %eax
+    movw  %ax, saf_mnem+3(%rip)
+    leaq  saf_op2(%rip), %rdi
+    leaq  saf_macro_args(%rip), %rsi
+    call  mem_strcpy
     jmp   .Lp2_plain_insn
 
 .Lp2_try_index:
@@ -2262,6 +2293,7 @@ asff_safety_check_file:
     orq   saf_args_pending(%rip), %rdx
     orq   saf_branch_step(%rip), %rdx
     orq   saf_index_step(%rip), %rdx
+    orq   saf_case_cursor(%rip), %rdx
     orq   saf_follow_mnem(%rip), %rdx
     orq   saf_str_branch(%rip), %rdx
     je    .Lp2_set_lookahead
@@ -3137,6 +3169,97 @@ asff_saf_read_str_branch:
     movzbl %al, %eax
     addq  $8, %rsp
     ret
+
+# Parse the positional gas_je_cases form emitted by the rewrite tool.
+# Retain the comparison operand and consume each immediate/target pair on demand.
+asff_saf_case_begin:
+    gas_push r12
+    leaq  saf_line_buf(%rip), %rdi
+    scan_prefix s_gas_je_cases
+    jz    .Lcase_not_found
+    leaq  saf_line_buf+12(%rip), %rsi
+    movzbl (%rsi), %eax
+    gas_je_space_tab l, %eax, .Lcase_read_width
+    jmp   .Lcase_not_found
+.Lcase_read_width:
+    call  asff_saf_case_operand
+    cmpq  $1, %rcx
+    jne   .Lcase_not_found
+    cmpb  $',', (%rsi)
+    jne   .Lcase_not_found
+    movb  saf_op2(%rip), %al
+    movb  %al, saf_case_width(%rip)
+    incq  %rsi
+    call  asff_saf_case_operand
+    gas_test_jz q, %rcx, .Lcase_not_found
+    cmpb  $',', (%rsi)
+    jne   .Lcase_not_found
+    leaq  1(%rsi), %r12
+    leaq  saf_macro_args(%rip), %rdi
+    leaq  saf_op2(%rip), %rsi
+    call  mem_strcpy
+    movq  %r12, saf_case_cursor(%rip)
+    movl  $1, %eax
+    gas_pop r12
+    ret
+.Lcase_not_found:
+    xorl  %eax, %eax
+    gas_pop r12
+    ret
+
+# Return one immediate in saf_op1 and one target in saf_op2.
+asff_saf_case_next:
+    gas_push r12
+    movq  saf_case_cursor(%rip), %rsi
+    gas_test_jz q, %rsi, .Lcase_end
+    call  asff_saf_case_operand
+    gas_test_jz q, %rcx, .Lcase_end
+    cmpb  $',', (%rsi)
+    jne   .Lcase_end
+    leaq  1(%rsi), %r12
+    leaq  saf_op2(%rip), %rsi
+    gas_call_addr saf_op1, mem_strcpy
+    movq  %r12, %rsi
+    call  asff_saf_case_operand
+    gas_test_jz q, %rcx, .Lcase_end
+    xorl  %eax, %eax
+    cmpb  $',', (%rsi)
+    leaq  1(%rsi), %rsi
+    cmoveq %rsi, %rax
+    movq  %rax, saf_case_cursor(%rip)
+    movl  $1, %eax
+    gas_pop r12
+    ret
+.Lcase_end:
+    clear_qwords saf_case_cursor
+    xorl  %eax, %eax
+    gas_pop r12
+    ret
+
+asff_saf_case_operand:
+    subq  $8, %rsp
+    call  asff_saf_skip_arg_space
+    cmpw  $0x2724, (%rsi)              # $'
+    jne   .Lcase_operand_general
+    movl  $4, %edx
+    cmpb  $0x5c, 2(%rsi)
+    jne   .Lcase_operand_literal
+    incl  %edx
+.Lcase_operand_literal:
+    cmpb  $0x27, -1(%rsi,%rdx)
+    jne   .Lcase_operand_general
+    leaq  saf_op2(%rip), %rdi
+    movl  %edx, %ecx
+    rep movsb
+    movb  $0, (%rdi)
+    movl  %edx, %ecx
+    jmp   .Lcase_operand_done
+.Lcase_operand_general:
+    xorl  %r9d, %r9d
+    call  asff_saf_macro_operand
+.Lcase_operand_done:
+    addq  $8, %rsp
+    jmp   asff_saf_skip_arg_space
 
 # rsi = operand list, rdi = padded formal names, edx = number of slots.
 # Collect in formal order and leave omitted optional slots out of the mask.

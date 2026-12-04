@@ -249,6 +249,35 @@ sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/value=%dil/value=%cl/
     "$TMP/test-jz.s" > "$TMP/test-jz-taint.s"
 expect_rule "test-jz-tainted-register" "S004" "$TMP/test-jz-taint.s" --no-asm
 
+cat > "$TMP/branch-cases.s" <<'EOF'
+.text
+.globl asff_branch_cases
+asff_branch_cases:
+    subq $16, %rsp
+    gas_je_cases b, "%dil", $' ', .Lfirst, $'\t', .Lsecond, $3, .Lthird
+    addq $16, %rsp
+    ret
+.Lfirst:
+    addq $16, %rsp
+    ret
+.Lsecond:
+    addq $16, %rsp
+    ret
+.Lthird:
+    addq $16, %rsp
+    ret
+EOF
+expect_clean "branch-cases-balanced-targets" "$TMP/branch-cases.s" --no-asm
+for label in first second third; do
+    sed "/^\\.L$label:\$/ {n; d;}" "$TMP/branch-cases.s" > "$TMP/branch-cases-leak.s"
+    expect_rule "branch-cases-$label-stack-leak" "S001" "$TMP/branch-cases-leak.s" --no-asm
+done
+sed 's/, \$3, \.Lthird/, \$3, .Lmissing/' "$TMP/branch-cases.s" > "$TMP/branch-cases-missing.s"
+expect_rule "branch-cases-missing-target" "S010" "$TMP/branch-cases-missing.s" --no-asm
+sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/"%dil"/"%cl"/' \
+    "$TMP/branch-cases.s" > "$TMP/branch-cases-taint.s"
+expect_rule "branch-cases-tainted-input" "S004" "$TMP/branch-cases-taint.s" --no-asm
+
 cat > "$TMP/index-address.s" <<'EOF'
 .text
 .globl asff_index_address
