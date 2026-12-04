@@ -847,10 +847,7 @@ asff_perf_check_insn:
     leaq  asff_saf_mnem(%rip), %rdi
     scan_test p_leaq
     jz    .Lp008
-    leaq  asff_saf_op1(%rip), %rdi
-    leaq  perf_base_buf(%rip), %rsi
-    call  asff_perf_extract_zero_lea_base
-    testl %eax, %eax
+    scan_test_pair asff_perf_extract_zero_lea_base, asff_saf_op1, perf_base_buf
     jz    .Lpc_done
     leaq  asff_saf_op2(%rip), %rdi
     call  asff_perf_is_gpr64

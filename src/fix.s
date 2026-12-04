@@ -811,10 +811,7 @@ asff_fix_file_with_capacity:
 .Lfx_p007:
     scan_test_pair mem_streq, fx_mnem, fx_leaq
     jz    .Lfx_p008
-    leaq  fx_op1(%rip), %rdi
-    leaq  fx_base_buf(%rip), %rsi
-    call  asff_perf_extract_zero_lea_base
-    testl %eax, %eax
+    scan_test_pair asff_perf_extract_zero_lea_base, fx_op1, fx_base_buf
     jz    .Lfx_emit_orig
     fx_test_operand fx_op2, asff_perf_is_gpr64
     jz    .Lfx_emit_orig
