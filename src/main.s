@@ -90,6 +90,16 @@ asff_g_argv:    .space 8
 asff_g_envp:    .space 8
 
 .text
+
+# Branch to the handler when the command saved in %r12 matches.
+.macro asff_match_command command, handler
+    movq  %r12, %rdi
+    leaq  \command(%rip), %rsi
+    call  clasm_streq
+    testl %eax, %eax
+    jnz   \handler
+.endm
+
 .globl _start
 _start:
     clasm_parse_argc_argv
@@ -102,47 +112,13 @@ _start:
 
     movq  8(%rsi), %r12
 
-    movq  %r12, %rdi
-    leaq  cmd_v1(%rip), %rsi
-    call  clasm_streq
-    testl %eax, %eax
-    jnz   .Lver
-
-    movq  %r12, %rdi
-    leaq  cmd_v2(%rip), %rsi
-    call  clasm_streq
-    testl %eax, %eax
-    jnz   .Lver
-
-    movq  %r12, %rdi
-    leaq  cmd_h1(%rip), %rsi
-    call  clasm_streq
-    testl %eax, %eax
-    jnz   .Lhelp
-
-    movq  %r12, %rdi
-    leaq  cmd_h2(%rip), %rsi
-    call  clasm_streq
-    testl %eax, %eax
-    jnz   .Lhelp
-
-    movq  %r12, %rdi
-    leaq  cmd_rule(%rip), %rsi
-    call  clasm_streq
-    testl %eax, %eax
-    jnz   .Lrule
-
-    movq  %r12, %rdi
-    leaq  cmd_check(%rip), %rsi
-    call  clasm_streq
-    testl %eax, %eax
-    jnz   .Lcheck
-
-    movq  %r12, %rdi
-    leaq  cmd_format(%rip), %rsi
-    call  clasm_streq
-    testl %eax, %eax
-    jnz   .Lformat
+    asff_match_command cmd_v1, .Lver
+    asff_match_command cmd_v2, .Lver
+    asff_match_command cmd_h1, .Lhelp
+    asff_match_command cmd_h2, .Lhelp
+    asff_match_command cmd_rule, .Lrule
+    asff_match_command cmd_check, .Lcheck
+    asff_match_command cmd_format, .Lformat
 
     leaq  str_bad_cmd(%rip), %rdi
     call  clasm_print_err

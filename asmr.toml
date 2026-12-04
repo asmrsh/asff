@@ -13,9 +13,25 @@ repository = "https://github.com/asmrsh/asff"
 description = "Extremely fast assembly linter & formatter (Ruff for assembly), written in pure x86_64 assembly"
 
 [dependencies]
-gas-macros = "^0.1.9"
-linux = "^0.2"
-mem = "^0.3"
-std = "^0.5"
-clasm = "^0.4"
-toml = "^0.2"
+
+[reuse.includes]
+"clasm/ansi.inc" = ["clasm_print_err", "clasm_print_ok"]
+"clasm/args.inc" = ["clasm_has_flag", "clasm_is_flag", "clasm_parse_argc_argv", "clasm_streq"]
+"gas-macros/branch.inc" = ["gas_je_any", "gas_je_space_tab"]
+"gas-macros/stack.inc" = ["gas_push", "gas_pop"]
+"linux/errno.inc" = ["LINUX_EINTR"]
+"linux/syscall.inc" = ["LINUX_LSEEK"]
+"mem/mem.inc" = ["mem_ends_with"]
+"std/io.inc" = ["std_alloc", "std_eprint", "std_print", "std_read_file", "std_write_file"]
+"std/mem.inc" = [
+    "std_memcpy", "std_memset", "std_starts_with", "std_strcpy",
+    "std_streq", "std_strlen", "std_u64_to_dec",
+]
+"std/proc.inc" = ["std_spawn_wait"]
+"std/syscall.inc" = [
+    "STD_O_DIRECTORY", "STD_O_RDONLY", "STD_STDERR", "STD_SYS_CLOSE",
+    "STD_SYS_DUP2", "STD_SYS_EXECVE", "STD_SYS_EXIT", "STD_SYS_FORK",
+    "STD_SYS_GETDENTS64", "STD_SYS_MUNMAP", "STD_SYS_OPEN", "STD_SYS_READ",
+    "STD_SYS_STAT", "STD_SYS_WAIT4", "STD_SYS_WRITE", "std_exit",
+]
+"toml/toml.inc" = ["toml_get"]
