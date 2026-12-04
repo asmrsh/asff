@@ -967,10 +967,7 @@ asff_parse_imm:
     # Check 0x hex
     cmpb  $'0', (%rdi)
     jne   .Lpi_dec
-    cmpb  $'x', 1(%rdi)
-    je    .Lpi_hex
-    cmpb  $'X', 1(%rdi)
-    je    .Lpi_hex
+    gas_je_any b, 1(%rdi), .Lpi_hex, $'x', $'X'
 .Lpi_dec:
     movzbl (%rdi), %ecx
     subl  $'0', %ecx
@@ -1236,10 +1233,7 @@ asff_find_hashed_edge:
 
 # rdi = target label; record stack facts for its forward entry.
 asff_record_branch_snap:
-    cmpb  $0, (%rdi)
-    je    .Ledge_return
-    cmpb  $'*', (%rdi)
-    je    .Ledge_return
+    gas_je_any b, (%rdi), .Ledge_return, $0, $'*'
     movzbl (%rdi), %eax
     subl  $'0', %eax
     cmpl  $9, %eax

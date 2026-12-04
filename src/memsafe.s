@@ -316,10 +316,7 @@ asff_mem_parse_s64:
     jg    .Lmps_dec
     cmpb  $'0', (%rdi)
     jne   .Lmps_dec
-    cmpb  $'x', 1(%rdi)
-    je    .Lmps_hex
-    cmpb  $'X', 1(%rdi)
-    je    .Lmps_hex
+    gas_je_any b, 1(%rdi), .Lmps_hex, $'x', $'X'
 .Lmps_dec:
     movzbl (%rdi), %ecx
     subl  $'0', %ecx
@@ -770,10 +767,7 @@ asff_mem_is_reg32:
     # %r8d/%r9d (len 4, ends with 'd') or %r10d..%r15d (len 5, ends with 'd')
     cmpb  $'r', 1(%rdi)
     jne   2f
-    cmpb  $'8', 2(%rdi)
-    je    11f
-    cmpb  $'9', 2(%rdi)
-    je    11f
+    gas_je_any b, 2(%rdi), 11f, $'8', $'9'
     cmpb  $'1', 2(%rdi)
     jne   2f
     cmpb  $'d', 4(%rdi)

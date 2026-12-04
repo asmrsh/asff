@@ -511,10 +511,7 @@ asff_perf_next_label_matches:
     movq  %rdx, %r14         # target_label
 
     # Target must be non-empty and not indirect (*...)
-    cmpb  $0, (%r14)
-    je    .Lnl_no
-    cmpb  $'*', (%r14)
-    je    .Lnl_no
+    gas_je_any b, (%r14), .Lnl_no, $0, $'*'
 
     cmpq  %r13, %r12
     jge   .Lnl_no
