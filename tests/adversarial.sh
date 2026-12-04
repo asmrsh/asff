@@ -102,6 +102,12 @@ expect_rule "linux-syscall-checks-keyword-argument-read" "S004" "$TMP/linux-sysc
 sed 's/^    linux_syscall3.*/    linux_syscall3 $10, %r8, $4096, $7/' \
     "$TMP/linux-syscall-macros.s" > "$TMP/linux-syscall-wx.s"
 expect_rule "linux-syscall-checks-mprotect-wx" "M012" "$TMP/linux-syscall-wx.s" --no-asm
+sed 's/linux_syscall0 \$39/linux_sysl nr=$39/' \
+    "$TMP/linux-syscall-macros.s" > "$TMP/linux-syscall32.s"
+expect_clean "linux-syscall32-loads-eax" "$TMP/linux-syscall32.s" --no-asm
+sed '/linux_sysl/a\    movq %rcx, %rax' \
+    "$TMP/linux-syscall32.s" > "$TMP/linux-syscall32-taint.s"
+expect_rule "linux-syscall32-clobbers-rcx" "S004" "$TMP/linux-syscall32-taint.s" --no-asm
 
 # T02: Stack sub/add mismatch (subq $32 vs addq $24)
 cat > "$TMP/t02.s" <<'EOF'
