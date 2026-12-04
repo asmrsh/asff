@@ -373,6 +373,14 @@ sed '/^\.Ldone:$/ {n; d;}' "$TMP/increment-pair.s" > "$TMP/increment-pair-leak.s
 expect_rule "increment-pair-taken-edge-stack-leak" "S001" "$TMP/increment-pair-leak.s" --no-asm
 sed 's/second=%rsi/second=%r12/' "$TMP/increment-pair.s" > "$TMP/increment-pair-clobber.s"
 expect_rule "increment-pair-second-cursor-clobber" "S002" "$TMP/increment-pair-clobber.s" --no-asm
+
+sed 's/gas_next2 target=.Ldone, second=%rsi, first=%rdi/gas_next target=.Ldone, cursor=%rdi/' \
+    "$TMP/increment-pair.s" > "$TMP/increment.s"
+expect_clean "increment-balanced-keyword-target" "$TMP/increment.s" --no-asm
+sed '/^\.Ldone:$/ {n; d;}' "$TMP/increment.s" > "$TMP/increment-leak.s"
+expect_rule "increment-jump-stack-leak" "S001" "$TMP/increment-leak.s" --no-asm
+sed 's/cursor=%rdi/cursor=%r12/' "$TMP/increment.s" > "$TMP/increment-clobber.s"
+expect_rule "increment-cursor-clobber" "S002" "$TMP/increment-clobber.s" --no-asm
 sed 's/target=\.Ldone/target=.Lmissing/' "$TMP/increment-pair.s" > "$TMP/increment-pair-missing.s"
 expect_rule "increment-pair-missing-target" "S010" "$TMP/increment-pair-missing.s" --no-asm
 
