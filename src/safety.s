@@ -524,10 +524,7 @@ asff_lbl_slot:
     movq  %rdx, %rcx
     shlq  $4, %rcx
     addq  %r8, %rcx
-    cmpq  $0, (%rcx)
-    je    .Llbl_found
-    cmpq  %rax, (%rcx)
-    je    .Llbl_found
+    gas_je_any q, (%rcx), .Llbl_found, $0, %rax
     incq  %rdx
     jmp   .Llbl_probe
 .Llbl_found:
