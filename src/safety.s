@@ -69,10 +69,9 @@ s_start:    .asciz "_start"
 .irp name, ret, retq, jmp, jmpq, ud2, call, callq, syscall, pushq, push, popq, pop, gas_push, gas_pop
 s_\name: .asciz "\name"
 .endr
-s_gas_clear_qwords: .asciz "gas_clear_qwords"
-s_std_exit: .asciz "std_exit"
-s_linux_syscall: .asciz "linux_syscall"
-s_linux_sysl: .asciz "linux_sysl"
+.irp name, gas_clear_qwords, std_exit, linux_syscall, linux_sysl
+s_\name: .asciz "\name"
+.endr
 .irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
 s_\name: .asciz "\name"
 .endr
