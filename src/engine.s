@@ -1,6 +1,8 @@
 # src/engine.s — Pure x86_64 assembly linter & formatter engine for asff
 # Rules: W001, W002, W003, W004, N001, I001
 
+.include "asmr-reuse/gas-macros/gas_test_jnz.inc"
+.include "asmr-reuse/gas-macros/gas_test_jz.inc"
 .include "asmr-reuse/gas-macros/gas_call_addr.inc"
 .include "asmr-reuse/gas-macros/gas_test_cstr.inc"
 .include "gas-macros/stack.inc"
@@ -163,8 +165,7 @@ asff_load_config:
     leaq  eng_sym_buf(%rip), %rcx
     movq  $32, %r8
     call  toml_get
-    testl %eax, %eax
-    jz    1f
+    gas_test_jz l, %eax, 1f
     leaq  eng_sym_buf(%rip), %rdi
     leaq  val_bin(%rip), %rsi
     call  mem_streq
@@ -349,8 +350,7 @@ asff_diag_flush:
 .Ldf_rloop:
     cmpq  16(%r12), %r15
     jge   .Ldf_rafter
-    testq %r15, %r15
-    jz    1f
+    gas_test_jz q, %r15, 1f
     gas_call_addr str_comma, std_print
 1:
     movq  %r15, %rax
@@ -553,8 +553,7 @@ asff_match_prefix_tbl:
     movq  %r12, %rdi
     movq  %r13, %rsi
     call  mem_starts_with
-    testl %eax, %eax
-    jnz   3f
+    gas_test_jnz l, %eax, 3f
     movq  %r13, %rdi
     call  mem_strlen
     leaq  1(%r13,%rax,1), %r13
@@ -654,8 +653,7 @@ eng_load_file:
     movq  %rax, %r13
     movq  %r13, %rdi
     call  std_alloc
-    testq %rax, %rax
-    jz    .Lelf_fail
+    gas_test_jz q, %rax, .Lelf_fail
     movq  %rax, eng_cur_buf(%rip)
     movq  %r13, eng_cur_cap(%rip)
 
@@ -673,8 +671,7 @@ eng_load_file:
 
 eng_free_file:
     movq  eng_cur_cap(%rip), %rsi
-    testq %rsi, %rsi
-    jz    1f
+    gas_test_jz q, %rsi, 1f
     linux_syscall1 $STD_SYS_MUNMAP, eng_cur_buf(%rip)
     clear_qwords eng_cur_cap
 1:
@@ -804,8 +801,7 @@ asff_check_file:
     jl    .Lchk_done
     incq  eng_files(%rip)
     movq  %rax, %r13          # file len
-    testq %r13, %r13
-    jz    .Lchk_done
+    gas_test_jz q, %r13, .Lchk_done
 
     movq  eng_cur_buf(%rip), %rdi
     movq  %r13, %rsi
@@ -832,8 +828,7 @@ asff_check_file:
     jbe   .Lchk_run_fix
     movq  %rdi, eng_out_cap(%rip)
     call  std_alloc
-    testq %rax, %rax
-    jz    .Lchk_after_fix
+    gas_test_jz q, %rax, .Lchk_after_fix
     movq  %rax, eng_out_ptr(%rip)
     movq  eng_out_cap(%rip), %r10
 .Lchk_run_fix:
@@ -844,8 +839,7 @@ asff_check_file:
     movq  0(%rsp), %r8
     movq  16(%rsp), %r9
     call  asff_fix_file_with_capacity
-    testq %rdx, %rdx
-    jz    .Lchk_fix_cleanup
+    gas_test_jz q, %rdx, .Lchk_fix_cleanup
     movq  %rax, %r14
     movq  %rdx, %r15
     movq  %r12, %rdi
@@ -873,13 +867,11 @@ asff_check_file:
     gas_call_addr msg_fix_write, std_eprint
 .Lchk_fix_cleanup:
     movq  eng_out_cap(%rip), %rsi
-    testq %rsi, %rsi
-    jz    .Lchk_fix_done
+    gas_test_jz q, %rsi, .Lchk_fix_done
     linux_syscall1 $STD_SYS_MUNMAP, eng_out_ptr(%rip)
     clear_qwords eng_out_cap
 .Lchk_fix_done:
-    testq %r13, %r13
-    jz    .Lchk_done
+    gas_test_jz q, %r13, .Lchk_done
 .Lchk_after_fix:
 
     movq  %r12, %rdi
@@ -970,8 +962,7 @@ asff_check_file:
     leaq  str_ifndef(%rip), %rsi
     call  mem_starts_with
     gas_pop rcx, rdi
-    testl %eax, %eax
-    jz    7f
+    gas_test_jz l, %eax, 7f
     movq  $1, 8(%rsp)
     jmp   .Lnext_line
 7:
@@ -983,8 +974,7 @@ asff_check_file:
     leaq  str_globl(%rip), %rsi
     call  mem_starts_with
     gas_pop rcx, rdi
-    testl %eax, %eax
-    jz    .Lnext_line
+    gas_test_jz l, %eax, .Lnext_line
     addq  $6, %rdi
     # Must be followed by space/tab
     cmpq  %rcx, %rdi
@@ -1016,8 +1006,7 @@ asff_check_file:
     jmp   721b
 722:
     movb  $0, (%rsi,%rdx,1)
-    testq %rdx, %rdx
-    jz    .Lnext_line
+    gas_test_jz q, %rdx, .Lnext_line
 
     # Allow _start when kind == "bin"
     cmpq  $0, eng_is_bin(%rip)
@@ -1110,8 +1099,7 @@ asff_check_file:
     call  asff_safety_check_file
 
     movq  8(%rsp), %rdi
-    testq %rdi, %rdi
-    jz    .Lchk_flush
+    gas_test_jz q, %rdi, .Lchk_flush
     js    .Lchk_asm_serial
     movq  16(%rsp), %rsi
     call  asff_as_finish
@@ -1122,8 +1110,7 @@ asff_check_file:
     movq  asff_g_envp(%rip), %rdx
     call  std_spawn_wait
 .Lchk_asm_result:
-    testq %rax, %rax
-    jz    .Lchk_flush
+    gas_test_jz q, %rax, .Lchk_flush
     movq  $1, %rdi
     leaq  msg_a001(%rip), %rsi
     call  asff_diag_emit
@@ -1277,23 +1264,19 @@ asff_walk_path:
     jge   .Lwalk_close
 
     # Check .gitignore / --exclude on subdirectories (depth > 0)
-    testq %r13, %r13
-    jz    .Lwalk_dir_enter
+    gas_test_jz q, %r13, .Lwalk_dir_enter
     cmpq  $0, eng_no_ignore(%rip)
     jne   1f
     movq  %r12, %rdi
     movq  $1, %rsi
     call  asff_ignore_match
-    testq %rax, %rax
-    jnz   .Lwalk_close
+    gas_test_jnz q, %rax, .Lwalk_close
 1:
     movq  eng_exclude_rx(%rip), %rdi
-    testq %rdi, %rdi
-    jz    .Lwalk_dir_enter
+    gas_test_jz q, %rdi, .Lwalk_dir_enter
     movq  %r12, %rsi
     call  asff_regex_match
-    testl %eax, %eax
-    jnz   .Lwalk_close
+    gas_test_jnz l, %eax, .Lwalk_close
 
 .Lwalk_dir_enter:
     # Load per-directory .gitignore (saving rule count to restore on exit)
@@ -1307,8 +1290,7 @@ asff_walk_path:
 2:
     movq  $8192, %rdi
     call  std_alloc
-    testq %rax, %rax
-    jz    .Lwalk_dir_restore
+    gas_test_jz q, %rax, .Lwalk_dir_restore
     movq  %rax, %r15
 
 .Lwdents:
@@ -1367,38 +1349,31 @@ asff_walk_path:
 
 .Lwalk_file:
     # Filter by .gitignore (only when walked from a dir, depth > 0)
-    testq %r13, %r13
-    jz    3f
+    gas_test_jz q, %r13, 3f
     cmpq  $0, eng_no_ignore(%rip)
     jne   3f
     movq  %r12, %rdi
     xorq  %rsi, %rsi
     call  asff_ignore_match
-    testq %rax, %rax
-    jnz   .Lwalk_done
+    gas_test_jnz q, %rax, .Lwalk_done
 3:
     # Filter by --exclude <regex>
     movq  eng_exclude_rx(%rip), %rdi
-    testq %rdi, %rdi
-    jz    4f
+    gas_test_jz q, %rdi, 4f
     movq  %r12, %rsi
     call  asff_regex_match
-    testl %eax, %eax
-    jnz   .Lwalk_done
+    gas_test_jnz l, %eax, .Lwalk_done
 4:
     # Filter by --match <regex>
     movq  eng_match_rx(%rip), %rdi
-    testq %rdi, %rdi
-    jz    5f
+    gas_test_jz q, %rdi, 5f
     movq  %r12, %rsi
     call  asff_regex_match
-    testl %eax, %eax
-    jz    .Lwalk_done
+    gas_test_jz l, %eax, .Lwalk_done
 5:
     movq  %r12, %rdi
     call  asff_is_asm_file
-    testl %eax, %eax
-    jz    .Lwalk_done
+    gas_test_jz l, %eax, .Lwalk_done
     cmpq  $0, eng_mode(%rip)
     jne   6f
     movq  %r12, %rdi
@@ -1431,15 +1406,13 @@ asff_find_flag_val:
     movq  %r12, %rsi
     call  mem_streq
     gas_pop rcx
-    testl %eax, %eax
-    jnz   3f
+    gas_test_jnz l, %eax, 3f
     gas_push rcx
     movq  (%r15,%rcx,8), %rdi
     movq  %r13, %rsi
     call  mem_streq
     gas_pop rcx
-    testl %eax, %eax
-    jnz   3f
+    gas_test_jnz l, %eax, 3f
     incq  %rcx
     jmp   1b
 2:
@@ -1485,36 +1458,31 @@ asff_find_target:
     leaq  str_flag_match(%rip), %rsi
     call  mem_streq
     gas_pop r8, rdx, rcx
-    testl %eax, %eax
-    jnz   11f
+    gas_test_jnz l, %eax, 11f
     movq  (%rdx,%r8,8), %rdi
     gas_push rcx, rdx, r8
     leaq  str_flag_m(%rip), %rsi
     call  mem_streq
     gas_pop r8, rdx, rcx
-    testl %eax, %eax
-    jnz   11f
+    gas_test_jnz l, %eax, 11f
     movq  (%rdx,%r8,8), %rdi
     gas_push rcx, rdx, r8
     leaq  str_flag_excl(%rip), %rsi
     call  mem_streq
     gas_pop r8, rdx, rcx
-    testl %eax, %eax
-    jnz   11f
+    gas_test_jnz l, %eax, 11f
     movq  (%rdx,%r8,8), %rdi
     gas_push rcx, rdx, r8
     leaq  str_flag_e(%rip), %rsi
     call  mem_streq
     gas_pop r8, rdx, rcx
-    testl %eax, %eax
-    jnz   11f
+    gas_test_jnz l, %eax, 11f
 
     movq  (%rdx,%r8,8), %rdi
     gas_push rcx, rdx, r8
     call  clasm_is_flag
     gas_pop r8, rdx, rcx
-    testl %eax, %eax
-    jz    3f
+    gas_test_jz l, %eax, 3f
     incq  %r8
     jmp   1b
 11:
@@ -1530,8 +1498,7 @@ asff_find_target:
 # Shared helper: walk explicit CLI target or default `.`
 asff_walk_targets:
     call  asff_find_target
-    testq %rax, %rax
-    jz    1f
+    gas_test_jz q, %rax, 1f
     movq  %rax, %rdi
     xorq  %rsi, %rsi
     jmp   asff_walk_path
@@ -1655,8 +1622,7 @@ asff_run_format:
     movq  asff_g_argv(%rip), %rsi
     leaq  str_flag_chk(%rip), %rdx
     call  clasm_has_flag
-    testl %eax, %eax
-    jz    0f
+    gas_test_jz l, %eax, 0f
     movq  $2, eng_mode(%rip)
 0:
     clear_qwords eng_files, eng_reformatted

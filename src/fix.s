@@ -5,6 +5,8 @@
 # Never modifies lines annotated with `# asff: allow` / `# noqa`,
 # multi-statement `;` lines, label lines, macro bodies, or non-code sections.
 
+.include "asmr-reuse/gas-macros/gas_test_jnz.inc"
+.include "asmr-reuse/gas-macros/gas_test_jz.inc"
 .include "asmr-reuse/gas-macros/gas_call_addr.inc"
 .include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
@@ -94,8 +96,7 @@ fx_emit_str:
     movq  fx_out_lim(%rip), %rdx
 1:
     movzbl (%rdi), %eax
-    testl %eax, %eax
-    jz    2f
+    gas_test_jz l, %eax, 2f
     cmpq  %rdx, %rcx
     jge   3f
     movb  %al, (%rcx)
@@ -135,8 +136,7 @@ fx_emit_bytes:
 # Emit indent spaces + optional trailing comment + newline (for rewritten lines)
 fx_emit_cmt_nl:
     movq  fx_cmt_ptr(%rip), %rdi
-    testq %rdi, %rdi
-    jz    1f
+    gas_test_jz q, %rdi, 1f
     fx_emit_literals two_sp
     movq  fx_cmt_ptr(%rip), %rdi
     call  fx_emit_str
@@ -147,8 +147,7 @@ fx_emit_cmt_nl:
 # Emit deleted line: keep comment-only line if comment exists, else emit nothing
 fx_emit_deleted:
     movq  fx_cmt_ptr(%rip), %rax
-    testq %rax, %rax
-    jz    1f
+    gas_test_jz q, %rax, 1f
     leaq  fx_line_buf(%rip), %rdi
     movq  fx_indent_len(%rip), %rsi
     call  fx_emit_bytes
@@ -167,8 +166,7 @@ fx_make_guard:
     movq  %rdi, %rcx
 1:
     movzbl (%rcx), %eax
-    testl %eax, %eax
-    jz    2f
+    gas_test_jz l, %eax, 2f
     cmpl  $'/', %eax
     jne   11f
     leaq  1(%rcx), %r12
@@ -191,8 +189,7 @@ fx_make_guard:
     movq  %rax, %rdx
 3:
     movzbl (%r12), %eax
-    testl %eax, %eax
-    jz    5f
+    gas_test_jz l, %eax, 5f
     cmpq  $120, %rdx
     jge   5f
     # a-z -> A-Z
@@ -257,8 +254,7 @@ fx_has_ifndef:
     movq  %rcx, %rdi
     leaq  fx_ifndef(%rip), %rsi
     call  mem_starts_with
-    testl %eax, %eax
-    jnz   .Lhi_yes
+    gas_test_jnz l, %eax, .Lhi_yes
 5:
     movq  %rbx, %r12
     cmpq  %r13, %r12
@@ -281,8 +277,7 @@ fx_parse_insn:
     xorq  %rcx, %rcx
 1:
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    2f
+    gas_test_jz l, %eax, 2f
     gas_je_space_tab l, %eax, 2f
     cmpq  $62, %rcx
     jge   2f
@@ -306,8 +301,7 @@ fx_parse_insn:
     xorl  %edx, %edx         # paren depth
 41:
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    45f
+    gas_test_jz l, %eax, 45f
     cmpl  $'(', %eax
     jne   42f
     incl  %edx
@@ -315,13 +309,11 @@ fx_parse_insn:
 42:
     cmpl  $')', %eax
     jne   43f
-    testl %edx, %edx
-    jz    44f
+    gas_test_jz l, %edx, 44f
     decl  %edx
     jmp   44f
 43:
-    testl %edx, %edx
-    jnz   44f
+    gas_test_jnz l, %edx, 44f
     cmpl  $',', %eax
     je    45f
 44:
@@ -334,8 +326,7 @@ fx_parse_insn:
     jmp   41b
 45:
     # Trim trailing ws from op1
-    testq %rcx, %rcx
-    jz    46f
+    gas_test_jz q, %rcx, 46f
     movzbl -1(%rdi,%rcx,1), %eax
     scan_space_tab_branch l, %eax, 451f, 46f
 451:
@@ -359,8 +350,7 @@ fx_parse_insn:
     xorq  %rcx, %rcx
 61:
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    62f
+    gas_test_jz l, %eax, 62f
     cmpq  $190, %rcx
     jge   62f
     movb  %al, (%rdi,%rcx,1)
@@ -368,8 +358,7 @@ fx_parse_insn:
     incq  %rsi
     jmp   61b
 62:
-    testq %rcx, %rcx
-    jz    63f
+    gas_test_jz q, %rcx, 63f
     movzbl -1(%rdi,%rcx,1), %eax
     scan_space_tab_branch l, %eax, 621f, 63f
 621:
@@ -422,14 +411,12 @@ asff_fix_file_with_capacity:
     jne   .Lfx_loop
     cmpq  $0, 24(%rsp)
     jne   .Lfx_loop
-    testq %rdx, %rdx
-    jz    .Lfx_loop
+    gas_test_jz q, %rdx, .Lfx_loop
 
     movq  %r14, %rdi
     movq  %r15, %rsi
     call  fx_has_ifndef
-    testl %eax, %eax
-    jnz   .Lfx_loop
+    gas_test_jnz l, %eax, .Lfx_loop
 
     movq  0(%rsp), %rdi
     call  fx_make_guard
@@ -492,8 +479,7 @@ asff_fix_file_with_capacity:
     cmpq  %rcx, %rsi
     jge   29f
     movzbl (%rsi), %eax
-    testl %r9d, %r9d
-    jz    28f
+    gas_test_jz l, %r9d, 28f
     scan_space_tab_branch l, %eax, 27f, 275f
     # Expand leading tab -> 4 spaces
     cmpq  $490, %rdx
@@ -518,8 +504,7 @@ asff_fix_file_with_capacity:
     jmp   26b
 29:
     movb  $0, (%rdi,%rdx,1)
-    testl %r8d, %r8d
-    jz    30f
+    gas_test_jz l, %r8d, 30f
     incq  fx_cnt(%rip)
 30:
     # Skip GAS/perf rewrites on non-GAS dialects
@@ -556,15 +541,13 @@ asff_fix_file_with_capacity:
     xorl  %r12d, %r12d               # has_semicolon
 35:
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    37f
+    gas_test_jz l, %eax, 37f
     cmpl  $'"', %eax
     jne   351f
     xorl  $1, %edx
     jmp   354f
 351:
-    testl %edx, %edx
-    jnz   354f
+    gas_test_jnz l, %edx, 354f
     cmpl  $'#', %eax
     jne   352f
     movq  %rsi, fx_cmt_ptr(%rip)
@@ -583,8 +566,7 @@ asff_fix_file_with_capacity:
     jmp   35b
 37:
     # Trim trailing whitespace from fx_code_buf
-    testq %rcx, %rcx
-    jz    38f
+    gas_test_jz q, %rcx, 38f
     movzbl -1(%rdi,%rcx,1), %eax
     scan_space_tab_branch l, %eax, 371f, 38f
 371:
@@ -592,8 +574,7 @@ asff_fix_file_with_capacity:
     jmp   37b
 38:
     movb  $0, (%rdi,%rcx,1)
-    testq %rcx, %rcx
-    jz    .Lfx_emit_orig
+    gas_test_jz q, %rcx, .Lfx_emit_orig
 
     # Track section & macro state
     cmpb  $'.', fx_code_buf(%rip)
@@ -645,14 +626,12 @@ asff_fix_file_with_capacity:
     jne   .Lfx_emit_orig
     cmpq  $0, 32(%rsp)
     jne   .Lfx_emit_orig
-    testl %r12d, %r12d
-    jnz   .Lfx_emit_orig
+    gas_test_jnz l, %r12d, .Lfx_emit_orig
 
     call  fx_parse_insn
     # Never touch label lines (mnem ends with ':')
     gas_call_addr fx_mnem, mem_strlen
-    testq %rax, %rax
-    jz    .Lfx_emit_orig
+    gas_test_jz q, %rax, .Lfx_emit_orig
     leaq  fx_mnem(%rip), %rcx
     cmpb  $':', -1(%rcx,%rax,1)
     je    .Lfx_emit_orig
@@ -666,14 +645,12 @@ asff_fix_file_with_capacity:
     fx_test_operand fx_op1, asff_perf_is_imm_zero
     jz    .Lfx_p003
     gas_call_addr fx_op2, asff_perf_reg_to_32
-    testq %rax, %rax
-    jz    .Lfx_p003
+    gas_test_jz q, %rax, .Lfx_p003
     movq  %rax, %rbx                 # r32 ptr
     movq  %r13, %rdi
     movq  %r15, %rsi
     call  asff_perf_flags_live
-    testl %eax, %eax
-    jnz   .Lfx_emit_orig
+    gas_test_jnz l, %eax, .Lfx_emit_orig
     # Emit: <indent>xorl  <r32>, <r32>[  <cmt>]\n
     leaq  fx_line_buf(%rip), %rdi
     movq  fx_indent_len(%rip), %rsi
@@ -754,8 +731,7 @@ asff_fix_file_with_capacity:
     movq  %r13, %rdi
     movq  %r15, %rsi
     call  asff_perf_flags_live
-    testl %eax, %eax
-    jnz   .Lfx_emit_orig
+    gas_test_jnz l, %eax, .Lfx_emit_orig
     call  fx_emit_deleted
     incq  fx_cnt(%rip)
     jmp   .Lfx_next
@@ -772,8 +748,7 @@ asff_fix_file_with_capacity:
     leaq  fx_op1(%rip), %rdi
     movq  $30, %rsi
     call  asff_perf_pow2_shift
-    testq %rax, %rax
-    jz    .Lfx_emit_orig
+    gas_test_jz q, %rax, .Lfx_emit_orig
     movq  %rax, %rbp
     leaq  fx_shll_sp(%rip), %rbx
     jmp   .Lfx_p005_emit
@@ -783,16 +758,14 @@ asff_fix_file_with_capacity:
     leaq  fx_op1(%rip), %rdi
     movq  $62, %rsi
     call  asff_perf_pow2_shift
-    testq %rax, %rax
-    jz    .Lfx_emit_orig
+    gas_test_jz q, %rax, .Lfx_emit_orig
     movq  %rax, %rbp
     leaq  fx_shlq_sp(%rip), %rbx
 .Lfx_p005_emit:
     movq  %r13, %rdi
     movq  %r15, %rsi
     call  asff_perf_flags_live
-    testl %eax, %eax
-    jnz   .Lfx_emit_orig
+    gas_test_jnz l, %eax, .Lfx_emit_orig
     leaq  fx_line_buf(%rip), %rdi
     movq  fx_indent_len(%rip), %rsi
     call  fx_emit_bytes
@@ -836,8 +809,7 @@ asff_fix_file_with_capacity:
     movq  %r15, %rsi
     leaq  fx_op1(%rip), %rdx
     call  asff_perf_next_label_matches
-    testl %eax, %eax
-    jz    .Lfx_emit_orig
+    gas_test_jz l, %eax, .Lfx_emit_orig
     call  fx_emit_deleted
     incq  fx_cnt(%rip)
     jmp   .Lfx_next

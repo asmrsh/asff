@@ -9,6 +9,8 @@
 #   P007  Zero-offset `leaq (%r64), %r64` used as register copy -> use `movq`
 #   P008  Redundant `jmp` to immediately following label
 
+.include "asmr-reuse/gas-macros/gas_test_jnz.inc"
+.include "asmr-reuse/gas-macros/gas_test_jz.inc"
 .include "asmr-reuse/gas-macros/gas_call_addr.inc"
 .include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
@@ -123,12 +125,10 @@ perf_in_tbl:
     movq  %rsi, %r13
 1:
     movq  (%r13), %rsi
-    testq %rsi, %rsi
-    jz    2f
+    gas_test_jz q, %rsi, 2f
     movq  %r12, %rdi
     call  asff_scan_streq
-    testl %eax, %eax
-    jnz   3f
+    gas_test_jnz l, %eax, 3f
     addq  $8, %r13
     jmp   1b
 2:
@@ -148,12 +148,10 @@ asff_perf_reg_to_32:
     leaq  perf_z32_tbl(%rip), %r13
 1:
     movq  0(%r13), %rsi
-    testq %rsi, %rsi
-    jz    2f
+    gas_test_jz q, %rsi, 2f
     movq  %r12, %rdi
     call  asff_scan_streq
-    testl %eax, %eax
-    jnz   3f
+    gas_test_jnz l, %eax, 3f
     addq  $16, %r13
     jmp   1b
 2:
@@ -193,10 +191,8 @@ asff_perf_is_gpr8:
 .globl asff_perf_is_imm_zero
 asff_perf_is_imm_zero:
     call  asff_parse_imm
-    testl %edx, %edx
-    jz    1f
-    testq %rax, %rax
-    jnz   1f
+    gas_test_jz l, %edx, 1f
+    gas_test_jnz q, %rax, 1f
     movl  $1, %eax
     ret
 1:
@@ -209,8 +205,7 @@ asff_perf_pow2_shift:
     gas_push rbx
     movq  %rsi, %rbx
     call  asff_parse_imm
-    testl %edx, %edx
-    jz    1f
+    gas_test_jz l, %edx, 1f
     cmpq  $2, %rax
     jl    1f
     # Check (val & (val - 1)) == 0
@@ -241,8 +236,7 @@ asff_perf_extract_zero_lea_base:
     xorq  %rcx, %rcx
 1:
     movzbl 1(%r12,%rcx,1), %eax
-    testl %eax, %eax
-    jz    .Lez_no
+    gas_test_jz l, %eax, .Lez_no
     cmpl  $')', %eax
     je    2f
     cmpl  $',', %eax
@@ -336,8 +330,7 @@ asff_perf_flags_live:
     jmp   51b
 52:
     movb  $0, (%rdi,%rdx,1)
-    testq %rdx, %rdx
-    jz    .Lfl_next
+    gas_test_jz q, %rdx, .Lfl_next
 
     # Unparsed statements on the line can read flags.
     movq  %rcx, %rax
@@ -457,13 +450,11 @@ asff_perf_flags_live:
     leaq  perf_flag_kill_pfx(%rip), %r8
 6:
     movq  (%r8), %rsi
-    testq %rsi, %rsi
-    jz    .Lfl_next
+    gas_test_jz q, %rsi, .Lfl_next
     gas_push r8
     gas_call_addr perf_tmp_tok, asff_scan_starts_with
     gas_pop r8
-    testl %eax, %eax
-    jz    61f
+    gas_test_jz l, %eax, 61f
     # Integer ALU mnemonics only: e.g. subss and xorps preserve EFLAGS.
     leaq  perf_tmp_tok(%rip), %rdi
     movq  (%r8), %rsi
@@ -475,8 +466,7 @@ asff_perf_flags_live:
     jmp   60b
 62:
     movzbl (%rdi), %eax
-    testl %eax, %eax
-    jz    .Lfl_dead
+    gas_test_jz l, %eax, .Lfl_dead
     cmpb  $0, 1(%rdi)
     jne   61f
     gas_je_any b, %al, .Lfl_dead, $'q', $'l', $'w', $'b'
@@ -597,8 +587,7 @@ asff_perf_next_label_matches:
 .globl asff_perf_check_insn
 asff_perf_check_insn:
     gas_push r12, r13, r14
-    testl %edi, %edi
-    jnz   .Lpc_done
+    gas_test_jnz l, %edi, .Lpc_done
     movq  %rsi, %r12         # line_end
     movq  %rdx, %r13         # buf_end
     movq  %rcx, %r14         # rest_ptr
@@ -612,19 +601,16 @@ asff_perf_check_insn:
     jz    .Lp002
 .Lp001_chk:
     gas_call_addr asff_saf_op1, asff_perf_is_imm_zero
-    testl %eax, %eax
-    jz    .Lp003
+    gas_test_jz l, %eax, .Lp003
     gas_call_addr asff_saf_op2, asff_perf_reg_to_32
-    testq %rax, %rax
-    jz    .Lp003
+    gas_test_jz q, %rax, .Lp003
     # Skip if another statement follows on the same line or flags are live
     cmpb  $0, (%r14)
     jne   .Lpc_done
     movq  %r12, %rdi
     movq  %r13, %rsi
     call  asff_perf_flags_live
-    testl %eax, %eax
-    jnz   .Lpc_done
+    gas_test_jnz l, %eax, .Lpc_done
     gas_call_addr msg_p001, asff_saf_warn
     jmp   .Lpc_done
 
@@ -634,8 +620,7 @@ asff_perf_check_insn:
     scan_test p_movq
     jz    .Lpc_done
     gas_call_addr asff_saf_op1, asff_perf_is_gpr64
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     leaq  asff_saf_op1(%rip), %rdi
     scan_test asff_saf_op2
     jz    .Lpc_done
@@ -658,35 +643,27 @@ asff_perf_check_insn:
     jz    .Lp004
     # cmpb
     gas_call_addr asff_saf_op1, asff_perf_is_imm_zero
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     gas_call_addr asff_saf_op2, asff_perf_is_gpr8
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     jmp   .Lp002_emit
 .Lp002_w:
     gas_call_addr asff_saf_op1, asff_perf_is_imm_zero
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     gas_call_addr asff_saf_op2, asff_perf_is_gpr16
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     jmp   .Lp002_emit
 .Lp002_l:
     gas_call_addr asff_saf_op1, asff_perf_is_imm_zero
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     gas_call_addr asff_saf_op2, asff_perf_is_gpr32
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     jmp   .Lp002_emit
 .Lp002_q:
     gas_call_addr asff_saf_op1, asff_perf_is_imm_zero
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     gas_call_addr asff_saf_op2, asff_perf_is_gpr64
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
 .Lp002_emit:
     gas_call_addr msg_p002, asff_saf_warn
     jmp   .Lpc_done
@@ -713,18 +690,15 @@ asff_perf_check_insn:
     jz    .Lp005
 .Lp004_chk:
     gas_call_addr asff_saf_op1, asff_perf_is_imm_zero
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     gas_call_addr asff_saf_op2, asff_perf_is_gpr64
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     cmpb  $0, (%r14)
     jne   .Lpc_done
     movq  %r12, %rdi
     movq  %r13, %rsi
     call  asff_perf_flags_live
-    testl %eax, %eax
-    jnz   .Lpc_done
+    gas_test_jnz l, %eax, .Lpc_done
     gas_call_addr msg_p004, asff_saf_warn
     jmp   .Lpc_done
 
@@ -738,31 +712,26 @@ asff_perf_check_insn:
     jz    .Lp006
     # imull
     gas_call_addr asff_saf_op2, asff_perf_is_gpr32
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     leaq  asff_saf_op1(%rip), %rdi
     movq  $30, %rsi
     call  asff_perf_pow2_shift
-    testq %rax, %rax
-    jz    .Lpc_done
+    gas_test_jz q, %rax, .Lpc_done
     jmp   .Lp005_chk
 .Lp005_q:
     gas_call_addr asff_saf_op2, asff_perf_is_gpr64
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     leaq  asff_saf_op1(%rip), %rdi
     movq  $62, %rsi
     call  asff_perf_pow2_shift
-    testq %rax, %rax
-    jz    .Lpc_done
+    gas_test_jz q, %rax, .Lpc_done
 .Lp005_chk:
     cmpb  $0, (%r14)
     jne   .Lpc_done
     movq  %r12, %rdi
     movq  %r13, %rsi
     call  asff_perf_flags_live
-    testl %eax, %eax
-    jnz   .Lpc_done
+    gas_test_jnz l, %eax, .Lpc_done
     gas_call_addr msg_p005, asff_saf_warn
     jmp   .Lpc_done
 
@@ -826,8 +795,7 @@ asff_perf_check_insn:
     scan_test_pair asff_perf_extract_zero_lea_base, asff_saf_op1, perf_base_buf
     jz    .Lpc_done
     gas_call_addr asff_saf_op2, asff_perf_is_gpr64
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     gas_call_addr msg_p007, asff_saf_warn
     jmp   .Lpc_done
 
@@ -842,8 +810,7 @@ asff_perf_check_insn:
     movq  %r13, %rsi
     leaq  asff_saf_op1(%rip), %rdx
     call  asff_perf_next_label_matches
-    testl %eax, %eax
-    jz    .Lpc_done
+    gas_test_jz l, %eax, .Lpc_done
     gas_call_addr msg_p008, asff_saf_warn
 
 .Lpc_done:

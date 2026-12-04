@@ -1,6 +1,8 @@
 # src/ignore.s — Pure x86_64 `.gitignore` + Regex file matcher for asff
 # Zero libc, zero heap allocation, SysV AMD64 ABI compliant.
 
+.include "asmr-reuse/gas-macros/gas_test_jnz.inc"
+.include "asmr-reuse/gas-macros/gas_test_jz.inc"
 .include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
 .include "std/syscall.inc"
@@ -241,8 +243,7 @@ asff_glob_match:
 
 .Lgm_loop:
     movzbl (%r12), %eax
-    testl %eax, %eax
-    jnz   .Lgm_not_end
+    gas_test_jnz l, %eax, .Lgm_not_end
     # Pattern ended: match iff text ended
     cmpb  $0, (%r13)
     sete  %al
@@ -268,8 +269,7 @@ asff_glob_match:
     leaq  1(%r12), %rdi
     movq  %r13, %rsi
     call  asff_glob_match
-    testl %eax, %eax
-    jnz   .Lgm_ret
+    gas_test_jnz l, %eax, .Lgm_ret
 2:
     # Try matching rest of pattern at current txt, then advance txt
     movq  %r13, %rbx
@@ -277,8 +277,7 @@ asff_glob_match:
     movq  %r12, %rdi
     movq  %rbx, %rsi
     call  asff_glob_match
-    testl %eax, %eax
-    jnz   .Lgm_ret
+    gas_test_jnz l, %eax, .Lgm_ret
     cmpb  $0, (%rbx)
     je    .Lgm_fail
     incq  %rbx
@@ -292,11 +291,9 @@ asff_glob_match:
     movq  %r12, %rdi
     movq  %rbx, %rsi
     call  asff_glob_match
-    testl %eax, %eax
-    jnz   .Lgm_ret
+    gas_test_jnz l, %eax, .Lgm_ret
     movzbl (%rbx), %eax
-    testl %eax, %eax
-    jz    .Lgm_fail
+    gas_test_jz l, %eax, .Lgm_fail
     cmpl  $'/', %eax
     je    .Lgm_fail
     incq  %rbx
@@ -306,8 +303,7 @@ asff_glob_match:
     cmpl  $'?', %eax
     jne   .Lgm_chk_cls
     movzbl (%r13), %edx
-    testl %edx, %edx
-    jz    .Lgm_fail
+    gas_test_jz l, %edx, .Lgm_fail
     cmpl  $'/', %edx
     je    .Lgm_fail
     incq  %r12
@@ -318,15 +314,13 @@ asff_glob_match:
     cmpl  $'[', %eax
     jne   .Lgm_chk_esc
     movzbl (%r13), %edx
-    testl %edx, %edx
-    jz    .Lgm_fail
+    gas_test_jz l, %edx, .Lgm_fail
     cmpl  $'/', %edx
     je    .Lgm_fail
     movq  %r12, %rdi
     movq  %rdx, %rsi
     call  asff_match_char_class
-    testq %rax, %rax
-    jz    .Lgm_fail
+    gas_test_jz q, %rax, .Lgm_fail
     movq  %rax, %r12
     incq  %r13
     jmp   .Lgm_loop
@@ -369,16 +363,14 @@ asff_match_char_class:
     xorl  %r8d, %r8d           # matched = 0
 3:
     movzbl (%rdi), %eax
-    testl %eax, %eax
-    jz    .Lmcc_fail
+    gas_test_jz l, %eax, .Lmcc_fail
     cmpl  $']', %eax
     je    .Lmcc_end
     # Check range a-b
     cmpb  $'-', 1(%rdi)
     jne   4f
     movzbl 2(%rdi), %r9d
-    testl %r9d, %r9d
-    jz    4f
+    gas_test_jz l, %r9d, 4f
     cmpl  $']', %r9d
     je    4f
     cmpl  %eax, %esi
@@ -399,8 +391,7 @@ asff_match_char_class:
 
 .Lmcc_end:
     xorl  %ecx, %r8d           # matched ^= negate
-    testl %r8d, %r8d
-    jz    .Lmcc_fail
+    gas_test_jz l, %r8d, .Lmcc_fail
     leaq  1(%rdi), %rax
     ret
 .Lmcc_fail:
@@ -433,8 +424,7 @@ asff_ignore_match:
     movq  %r12, %rcx
 2:
     movzbl (%rcx), %edx
-    testl %edx, %edx
-    jz    3f
+    gas_test_jz l, %edx, 3f
     cmpl  $'/', %edx
     jne   21f
     leaq  1(%rcx), %rax
@@ -463,8 +453,7 @@ asff_ignore_match:
     # Compute relative path under this rule's base_len
     movq  16(%r13), %rax       # base_len
     movq  %r12, %rsi
-    testq %rax, %rax
-    jz    5f
+    gas_test_jz q, %rax, 5f
     # Skip base_len + 1 ('/') if path is longer
     addq  %rax, %rsi
     cmpb  $'/', (%rsi)
@@ -478,14 +467,12 @@ asff_ignore_match:
     movq  0(%r13), %rdi
     movq  8(%rsp), %rsi
     call  asff_glob_match
-    testl %eax, %eax
-    jnz   .Lim_hit
+    gas_test_jnz l, %eax, .Lim_hit
     jmp   .Lim_next
 6:
     movq  0(%r13), %rdi
     call  asff_glob_match
-    testl %eax, %eax
-    jz    .Lim_next
+    gas_test_jz l, %eax, .Lim_next
 
 .Lim_hit:
     # Rule matched: ignored = !(flags & 1)
@@ -528,8 +515,7 @@ asff_regex_match:
     xorl  %ecx, %ecx           # in_bracket
 1:
     movzbl (%r14), %eax
-    testl %eax, %eax
-    jz    2f
+    gas_test_jz l, %eax, 2f
     cmpl  $'\\', %eax
     jne   11f
     cmpb  $0, 1(%r14)
@@ -547,8 +533,7 @@ asff_regex_match:
     xorl  %ecx, %ecx
     jmp   13f
 121:
-    testl %ecx, %ecx
-    jnz   13f
+    gas_test_jnz l, %ecx, 13f
     cmpl  $'|', %eax
     je    2f
 13:
@@ -560,8 +545,7 @@ asff_regex_match:
     movq  %r14, %rsi
     movq  %r13, %rdx
     call  asff_rx_match_branch
-    testl %eax, %eax
-    jnz   .Lrx_ret
+    gas_test_jnz l, %eax, .Lrx_ret
 
     cmpb  $'|', (%r14)
     jne   .Lrx_fail
@@ -595,8 +579,7 @@ asff_rx_match_branch:
     movq  %r13, %rsi
     movq  %rbx, %rdx
     call  asff_rx_here
-    testl %eax, %eax
-    jnz   .Lrxb_ret
+    gas_test_jnz l, %eax, .Lrxb_ret
     cmpb  $0, (%rbx)
     je    .Lrxb_fail
     incq  %rbx
@@ -642,8 +625,7 @@ asff_rx_atom_end:
 
 # Match single regex atom [rdi..rsi) against char dl -> eax = 1/0
 asff_rx_match_atom:
-    testb %dl, %dl
-    jz    .Lrma_no
+    gas_test_jz b, %dl, .Lrma_no
     movzbl (%rdi), %eax
     cmpl  $'.', %eax
     je    .Lrma_yes
@@ -661,8 +643,7 @@ asff_rx_match_atom:
     jne   2f
     movzbl %dl, %esi
     call  asff_match_char_class
-    testq %rax, %rax
-    jnz   .Lrma_yes
+    gas_test_jnz q, %rax, .Lrma_yes
     jmp   .Lrma_no
 2:
     cmpb  %dl, %al
@@ -718,8 +699,7 @@ asff_rx_here:
     movq  %r15, %rsi
     movzbl (%r14), %edx
     call  asff_rx_match_atom
-    testl %eax, %eax
-    jz    .Lrxh_no
+    gas_test_jz l, %eax, .Lrxh_no
     movq  %r15, %r12
     incq  %r14
     jmp   .Lrxh_loop
@@ -730,14 +710,12 @@ asff_rx_here:
     movq  %r15, %rsi
     movzbl (%r14), %edx
     call  asff_rx_match_atom
-    testl %eax, %eax
-    jz    2f
+    gas_test_jz l, %eax, 2f
     leaq  1(%r15), %rdi
     movq  %r13, %rsi
     leaq  1(%r14), %rdx
     call  asff_rx_here
-    testl %eax, %eax
-    jnz   .Lrxh_yes
+    gas_test_jnz l, %eax, .Lrxh_yes
 2:
     leaq  1(%r15), %r12
     jmp   .Lrxh_loop
@@ -748,8 +726,7 @@ asff_rx_here:
     movq  %r15, %rsi
     movzbl (%r14), %edx
     call  asff_rx_match_atom
-    testl %eax, %eax
-    jz    .Lrxh_no
+    gas_test_jz l, %eax, .Lrxh_no
     incq  %r14
 
 .Lrxh_star:
@@ -760,8 +737,7 @@ asff_rx_here:
     movq  %r15, %rsi
     movzbl (%rbx), %edx
     call  asff_rx_match_atom
-    testl %eax, %eax
-    jz    4f
+    gas_test_jz l, %eax, 4f
     incq  %rbx
     jmp   3b
 4:
@@ -769,8 +745,7 @@ asff_rx_here:
     movq  %r13, %rsi
     movq  %rbx, %rdx
     call  asff_rx_here
-    testl %eax, %eax
-    jnz   .Lrxh_yes
+    gas_test_jnz l, %eax, .Lrxh_yes
     cmpq  %r14, %rbx
     jle   .Lrxh_no
     decq  %rbx

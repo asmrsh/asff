@@ -13,6 +13,8 @@
 #   S011  syscall executed without setting syscall number in %rax
 #   S012  Unmatched .if/.ifdef/.ifndef/.endif or .macro/.endm directive
 
+.include "asmr-reuse/gas-macros/gas_test_jnz.inc"
+.include "asmr-reuse/gas-macros/gas_test_jz.inc"
 .include "asmr-reuse/gas-macros/gas_call_addr.inc"
 .include "asmr-reuse/gas-macros/gas_test_cstr.inc"
 .include "gas-macros/stack.inc"
@@ -232,8 +234,7 @@ asff_read_return_contract:
     jmp   .Lret_contract_find
 .Lret_contract_match:
     movzbl (%rcx), %eax
-    testl %eax, %eax
-    jz    .Lret_contract_tail
+    gas_test_jz l, %eax, .Lret_contract_tail
     cmpq  %rsi, %rdi
     jae   .Lret_contract_done
     cmpb  %al, (%rdi)
@@ -265,13 +266,11 @@ asff_scan_streq:
 asff_scan_starts_with:
     movl  $1, %edx
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    .Lscan_compare_yes
+    gas_test_jz l, %eax, .Lscan_compare_yes
 .Lscan_compare_first:
     cmpb  %al, (%rdi)
     jne   .Lscan_compare_no
-    testl %eax, %eax
-    jz    .Lscan_compare_yes
+    gas_test_jz l, %eax, .Lscan_compare_yes
     pxor  %xmm2, %xmm2
 .Lscan_compare_block:
     movl  %edi, %eax
@@ -297,8 +296,7 @@ asff_scan_starts_with:
     jmp   .Lscan_compare_block
 .Lscan_compare_stop:
     bsfl  %r8d, %r8d
-    testl %edx, %edx
-    jnz   .Lscan_compare_prefix
+    gas_test_jnz l, %edx, .Lscan_compare_prefix
     bt    %r8d, %ecx
     setnc %al
     movzbl %al, %eax
@@ -309,8 +307,7 @@ asff_scan_starts_with:
     movzbl %al, %eax
     ret
 .Lscan_compare_tail:
-    testl %edx, %edx
-    jnz   mem_starts_with
+    gas_test_jnz l, %edx, mem_starts_with
     jmp   mem_streq
 .Lscan_compare_yes:
     movl  $1, %eax
@@ -331,8 +328,7 @@ asff_contains:
     movq  %r12, %rdi
     movq  %r13, %rsi
     call  asff_scan_starts_with
-    testl %eax, %eax
-    jnz   3f
+    gas_test_jnz l, %eax, 3f
     incq  %r12
     jmp   1b
 2:
@@ -367,8 +363,7 @@ asff_clean_line:
     xorl  $1, %ebx
     jmp   12f
 11:
-    testl %ebx, %ebx
-    jnz   12f
+    gas_test_jnz l, %ebx, 12f
     cmpl  $'#', %eax
     je    15f
 12:
@@ -412,8 +407,7 @@ asff_clean_line:
     # Trim trailing spaces/tabs
     leaq  saf_line_buf(%rip), %rdx
 21:
-    testq %rcx, %rcx
-    jz    22f
+    gas_test_jz q, %rcx, 22f
     movzbl -1(%rdx,%rcx,1), %eax
     scan_space_tab_branch l, %eax, 211f, 22f
 211:
@@ -431,14 +425,12 @@ asff_clean_line:
     incq  %rdi
     jmp   23b
 24:
-    testq %rdi, %rdi
-    jz    26f
+    gas_test_jz q, %rdi, 26f
     xorq  %rsi, %rsi
 25:
     movb  (%rdx,%rdi,1), %al
     movb  %al, (%rdx,%rsi,1)
-    testb %al, %al
-    jz    26f
+    gas_test_jz b, %al, 26f
     incq  %rdi
     incq  %rsi
     jmp   25b
@@ -460,15 +452,13 @@ asff_fnv1a_cstr:
     movabsq $1099511628211, %rcx
 1:
     movzbl (%rdi), %edx
-    testb %dl, %dl
-    jz    .Lfnv_nonzero
+    gas_test_jz b, %dl, .Lfnv_nonzero
     xorq  %rdx, %rax
     imulq %rcx, %rax
     incq  %rdi
     jmp   1b
 .Lfnv_nonzero:
-    testq %rax, %rax
-    jnz   3f
+    gas_test_jnz q, %rax, 3f
     movq  $1, %rax
 3:
     ret
@@ -483,8 +473,7 @@ asff_glb_ht_insert:
     leaq  saf_glb_ht(%rip), %r8
 .Lghi_probe:
     movq  (%r8,%rcx,8), %rdx
-    testq %rdx, %rdx
-    jz    .Lghi_store
+    gas_test_jz q, %rdx, .Lghi_store
     cmpq  %rax, %rdx
     je    .Lghi_done
     incq  %rcx
@@ -504,8 +493,7 @@ asff_is_global_sym:
     leaq  saf_glb_ht(%rip), %r8
 .Ligs_probe:
     movq  (%r8,%rcx,8), %rdx
-    testq %rdx, %rdx
-    jz    .Ligs_no
+    gas_test_jz q, %rdx, .Ligs_no
     cmpq  %rax, %rdx
     je    .Ligs_yes
     incq  %rcx
@@ -543,8 +531,7 @@ asff_lbl_grow:
     shlq  $4, %r13
     leaq  (%r13,%r13), %rdi
     call  std_alloc
-    testq %rax, %rax
-    jz    .Llbl_alloc_failed
+    gas_test_jz q, %rax, .Llbl_alloc_failed
     movq  %rax, saf_lbl_base(%rip)
     movq  saf_lbl_mask(%rip), %rax
     leaq  1(%rax,%rax), %rax
@@ -553,8 +540,7 @@ asff_lbl_grow:
     leaq  (%r12,%r13), %r15
 .Llbl_rehash:
     movq  (%r14), %rax
-    testq %rax, %rax
-    jz    .Llbl_rehash_next
+    gas_test_jz q, %rax, .Llbl_rehash_next
     call  asff_lbl_slot
     movq  %rax, (%rcx)
     movq  8(%r14), %rax
@@ -618,8 +604,7 @@ asff_mark_backward_edge:
 asff_mark_edge_operand:
 1:
     movzbl (%rdi), %eax
-    testl %eax, %eax
-    jz    4f
+    gas_test_jz l, %eax, 4f
     gas_je_space_tab b, %al, 2f
     incq  %rdi
     jmp   1b
@@ -631,8 +616,7 @@ asff_mark_edge_operand:
     movq  %rdi, %rsi
 3:
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    31f
+    gas_test_jz l, %eax, 31f
     gas_je_any b, %al, 31f, $' ', $'\t', $';'
     cmpb  $'e', %r9b
     jne   .Ledge_match_table
@@ -652,8 +636,7 @@ asff_mark_edge_operand:
     movb  $0, (%rsi)
 asff_mark_known_label:
     call  asff_has_local_label
-    testq %rcx, %rcx
-    jz    4f
+    gas_test_jz q, %rcx, 4f
     movq  $1, 8(%rcx)
 4:
     ret
@@ -958,8 +941,7 @@ asff_parse_imm:
     xorq  %rax, %rax
 1:
     movzbl (%rdi), %ecx
-    testl %ecx, %ecx
-    jz    .Lpi_ok
+    gas_test_jz l, %ecx, .Lpi_ok
     subl  $'0', %ecx
     cmpl  $9, %ecx
     ja    .Lpi_fail
@@ -974,8 +956,7 @@ asff_parse_imm:
     je    .Lpi_fail
 2:
     movzbl (%rdi), %ecx
-    testl %ecx, %ecx
-    jz    .Lpi_ok
+    gas_test_jz l, %ecx, .Lpi_ok
     cmpl  $'0', %ecx
     jl    .Lpi_fail
     cmpl  $'9', %ecx
@@ -1028,8 +1009,7 @@ asff_is_bare_number:
     movq  %rsi, %rcx
 2:
     movzbl (%rcx), %eax
-    testl %eax, %eax
-    jz    .Lbn_yes
+    gas_test_jz l, %eax, .Lbn_yes
     gas_je_any l, %eax, .Lbn_no, $'(', $':'
     gas_je_any l, %eax, 21f, $'x', $'X'
     cmpl  $'0', %eax
@@ -1081,8 +1061,7 @@ asff_saf_split_stmt:
     movb  $0, 256(%r8)
 1:
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    19f
+    gas_test_jz l, %eax, 19f
     gas_je_space_tab l, %eax, 19f
     cmpq  $62, %rcx
     jge   11f
@@ -1109,8 +1088,7 @@ asff_saf_split_stmt:
     incq  %rsi
     jmp   2b
 22:
-    testl %eax, %eax
-    jz    .Lsi_done
+    gas_test_jz l, %eax, .Lsi_done
 
     # Read op1 until top-level ',' or NUL (tracking paren depth)
     leaq  64(%r8), %rdi
@@ -1118,8 +1096,7 @@ asff_saf_split_stmt:
     xorl  %edx, %edx         # paren depth
 3:
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    39f
+    gas_test_jz l, %eax, 39f
     cmpl  $'(', %eax
     jne   31f
     incl  %edx
@@ -1130,8 +1107,7 @@ asff_saf_split_stmt:
     decl  %edx
     jmp   33f
 32:
-    testl %edx, %edx
-    jnz   33f
+    gas_test_jnz l, %edx, 33f
     cmpl  $',', %eax
     je    38f
 33:
@@ -1146,8 +1122,7 @@ asff_saf_split_stmt:
     incq  %rsi               # skip ','
     # Trim trailing ws from op1
 39:
-    testq %rcx, %rcx
-    jz    392f
+    gas_test_jz q, %rcx, 392f
     movzbl -1(%rdi,%rcx,1), %eax
     scan_space_tab_branch l, %eax, 391f, 392f
 391:
@@ -1164,14 +1139,12 @@ asff_saf_split_stmt:
     incq  %rsi
     jmp   4b
 42:
-    testl %eax, %eax
-    jz    .Lsi_done
+    gas_test_jz l, %eax, .Lsi_done
     leaq  256(%r8), %rdi
     xorq  %rcx, %rcx
 43:
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    49f
+    gas_test_jz l, %eax, 49f
     cmpq  $190, %rcx
     jge   44f
     movb  %al, (%rdi,%rcx,1)
@@ -1180,8 +1153,7 @@ asff_saf_split_stmt:
     incq  %rsi
     jmp   43b
 49:
-    testq %rcx, %rcx
-    jz    492f
+    gas_test_jz q, %rcx, 492f
     movzbl -1(%rdi,%rcx,1), %eax
     scan_space_tab_branch l, %eax, 491f, 492f
 491:
@@ -1201,8 +1173,7 @@ asff_find_hashed_edge:
     movq  saf_bsnap_cnt(%rip), %rcx
     leaq  saf_bsnap_tbl(%rip), %rax
 .Ledge_search:
-    testq %rcx, %rcx
-    jz    .Ledge_missing
+    gas_test_jz q, %rcx, .Ledge_missing
     cmpq  %rdx, 0(%rax)
     je    .Ledge_found
     addq  $SAF_EDGE_SIZE, %rax
@@ -1239,8 +1210,7 @@ asff_record_branch_snap:
 .Ledge_named:
     call  asff_find_edge
 .Ledge_found_target:
-    testq %rax, %rax
-    jnz   .Ledge_merge
+    gas_test_jnz q, %rax, .Ledge_merge
     movq  saf_bsnap_cnt(%rip), %rcx
     cmpq  $SAF_EDGE_LIMIT, %rcx
     jae   .Ledge_return
@@ -1296,8 +1266,7 @@ asff_record_branch_snap:
 # rdi = label; use its direct edge after a terminator, or merge fallthrough.
 asff_restore_label_snap:
     call  asff_find_edge
-    testq %rax, %rax
-    jz    .Llabel_without_edge
+    gas_test_jz q, %rax, .Llabel_without_edge
     movq  $0, 0(%rax)
     cmpq  $0, saf_last_term(%rip)
     je    .Llabel_merge
@@ -1377,8 +1346,7 @@ asff_cpuid_save:
     movq  %r8, %rsi
     call  asff_scan_streq
     gas_pop r8, rcx
-    testl %eax, %eax
-    jnz   .Lcpuid_save_hit
+    gas_test_jnz l, %eax, .Lcpuid_save_hit
     addq  $5, %r8
     decq  %rcx
     jnz   .Lcpuid_scratch
@@ -1392,8 +1360,7 @@ asff_cpuid_save:
 asff_cpuid_finish:
     movq  saf_cpuid_line(%rip), %rdi
     clear_qwords saf_cpuid_line
-    testq %rdi, %rdi
-    jz    .Lcpuid_done
+    gas_test_jz q, %rdi, .Lcpuid_done
     leaq  msg_s002_clob(%rip), %rsi
     jmp   asff_diag_emit
 
@@ -1407,8 +1374,7 @@ asff_cpuid_restore:
     jz    .Lcpuid_done
     leaq  saf_op2(%rip), %rdi
     movq  saf_cpuid_reg(%rip), %rsi
-    testq %rsi, %rsi
-    jnz   mem_streq
+    gas_test_jnz q, %rsi, mem_streq
     xorl  %eax, %eax
     ret
 
@@ -1476,8 +1442,7 @@ asff_safety_check_file:
     # skip directive token
 11:
     movzbl (%rdi), %eax
-    testl %eax, %eax
-    jz    .Lp1_next
+    gas_test_jz l, %eax, .Lp1_next
     gas_je_space_tab l, %eax, 12f
     incq  %rdi
     jmp   11b
@@ -1491,16 +1456,14 @@ asff_safety_check_file:
     xorl  %edx, %edx
 14:
     movzbl (%rdi,%rdx,1), %eax
-    testl %eax, %eax
-    jz    15f
+    gas_test_jz l, %eax, 15f
     gas_je_space_tab l, %eax, 15f
     cmpl  $',', %eax
     je    15f
     incq  %rdx
     jmp   14b
 15:
-    testq %rdx, %rdx
-    jz    .Lp1_next
+    gas_test_jz q, %rdx, .Lp1_next
     movq  %rdx, %rsi
     call  asff_glb_ht_insert
     jmp   .Lp1_next
@@ -1513,11 +1476,9 @@ asff_safety_check_file:
     jne   .Lp1_chk_branch
 .Lp1_try_space_tab:
     call  asff_saf_test_branch
-    testl %eax, %eax
-    jnz   .Lp1_test_branch
+    gas_test_jnz l, %eax, .Lp1_test_branch
     call  asff_saf_space_tab_start
-    testq %rsi, %rsi
-    jnz   .Lp1_space_tab
+    gas_test_jnz q, %rsi, .Lp1_space_tab
 .Lp1_chk_branch:
     cmpb  $'j', saf_line_buf(%rip)
     je    .Lp1_mark_edge
@@ -1537,8 +1498,7 @@ asff_safety_check_file:
     jmp   .Lp1_next
 .Lp1_str_args:
     call  asff_saf_read_str_branch
-    testl %eax, %eax
-    jz    .Lp1_next
+    gas_test_jz l, %eax, .Lp1_next
     leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rdi
     call  asff_mark_known_label
     jmp   .Lp1_next
@@ -1548,8 +1508,7 @@ asff_safety_check_file:
     jmp   .Lp1_next
 .Lp1_space_tab:
     call  asff_saf_read_space_tab
-    testl %eax, %eax
-    jz    .Lp1_next
+    gas_test_jz l, %eax, .Lp1_next
     leaq  saf_macro_args+2*GAS_ARG_SLOT(%rip), %rdi
     call  asff_mark_known_label
     leaq  saf_macro_args+3*GAS_ARG_SLOT(%rip), %rdi
@@ -1565,8 +1524,7 @@ asff_safety_check_file:
     xorl  %edx, %edx
 21:
     movzbl (%rdi,%rdx,1), %eax
-    testl %eax, %eax
-    jz    .Lp1_next
+    gas_test_jz l, %eax, .Lp1_next
     cmpl  $':', %eax
     je    22f
     gas_je_space_tab l, %eax, .Lp1_next
@@ -1641,8 +1599,7 @@ asff_safety_check_file:
     # Skip leading spaces/tabs/semicolons
 100:
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    .Lp2_next
+    gas_test_jz l, %eax, .Lp2_next
     gas_je_space_tab l, %eax, 101f
     cmpl  $';', %eax
     jne   102f
@@ -1656,15 +1613,13 @@ asff_safety_check_file:
     xorl  %edx, %edx          # in_quote
 103:
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    105f
+    gas_test_jz l, %eax, 105f
     cmpl  $'"', %eax
     jne   104f
     xorl  $1, %edx
     jmp   1041f
 104:
-    testl %edx, %edx
-    jnz   1041f
+    gas_test_jnz l, %edx, 1041f
     cmpl  $';', %eax
     je    105f
 1041:
@@ -1679,8 +1634,7 @@ asff_safety_check_file:
     movq  %rsi, saf_rest_ptr(%rip)
     # Trim trailing spaces/tabs from statement
 106:
-    testq %rcx, %rcx
-    jz    107f
+    gas_test_jz q, %rcx, 107f
     movzbl -1(%rdi,%rcx,1), %eax
     scan_space_tab_branch l, %eax, 1061f, 107f
 1061:
@@ -1688,8 +1642,7 @@ asff_safety_check_file:
     jmp   106b
 107:
     movb  $0, (%rdi,%rcx,1)
-    testq %rcx, %rcx
-    jz    .Lp2_next_stmt
+    gas_test_jz q, %rcx, .Lp2_next_stmt
 
 .Lp2_stmt_entry:
     # Check if statement starts with a label (first token ends with ':')
@@ -1697,8 +1650,7 @@ asff_safety_check_file:
     xorq  %rcx, %rcx
 .Lp2_scan_lbl:
     movzbl (%rdi,%rcx,1), %eax
-    testl %eax, %eax
-    jz    .Lp2_not_label
+    gas_test_jz l, %eax, .Lp2_not_label
     cmpl  $':', %eax
     je    .Lp2_is_label
     gas_je_space_tab l, %eax, .Lp2_not_label
@@ -1754,8 +1706,7 @@ asff_safety_check_file:
 
     # Non-local label: check if global symbol
     gas_call_addr saf_tok, asff_is_global_sym
-    testl %eax, %eax
-    jz    .Lp2_internal_fn_lbl
+    gas_test_jz l, %eax, .Lp2_internal_fn_lbl
 
     # S009: previous global function fell through into this global function!
     cmpq  $0, saf_in_func(%rip)
@@ -1764,8 +1715,7 @@ asff_safety_check_file:
     je    31f
     cmpq  $0, saf_last_term(%rip)
     jne   31f
-    testl %r12d, %r12d
-    jnz   31f
+    gas_test_jnz l, %r12d, 31f
     gas_call_addr msg_s009, asff_saf_err
 31:
     # Start new function scope
@@ -1796,8 +1746,7 @@ asff_safety_check_file:
     je    .Lp2_after_label
     gas_call_addr saf_tok, asff_restore_label_snap
     gas_call_addr saf_tok, asff_has_local_label
-    testq %rcx, %rcx
-    jz    35f
+    gas_test_jz q, %rcx, 35f
     cmpq  $0, 8(%rcx)
     je    35f
     clear_qwords asff_mem_narrow_mask
@@ -1829,8 +1778,7 @@ asff_safety_check_file:
     call  asff_split_insn
 .Lp2_prefix_done:
     gas_call_addr saf_mnem, asff_comdat_kind
-    testl %eax, %eax
-    jnz   .Lp2_comdat_section
+    gas_test_jnz l, %eax, .Lp2_comdat_section
 
     # ---- Directives (start with '.') ----
     cmpb  $'.', saf_mnem(%rip)
@@ -1879,8 +1827,7 @@ asff_safety_check_file:
     xorl  %ecx, %ecx         # bit 0 = 'w', bit 1 = 'x'
 422:
     movzbl (%rdi), %eax
-    testl %eax, %eax
-    jz    423f
+    gas_test_jz l, %eax, 423f
     cmpl  $'"', %eax
     je    423f
     cmpl  $'w', %eax
@@ -1896,8 +1843,7 @@ asff_safety_check_file:
 423:
     cmpl  $3, %ecx
     jne   .Lp2_next_stmt
-    testl %r12d, %r12d
-    jnz   .Lp2_next_stmt
+    gas_test_jnz l, %r12d, .Lp2_next_stmt
     gas_call_addr msg_s007, asff_saf_err
     jmp   .Lp2_next_stmt
 .Lp2_comdat_section:
@@ -1969,8 +1915,7 @@ asff_safety_check_file:
     jz    .Lp2_after_probe
     # The operand is a bare integer in CFI.
     gas_call_addr saf_op1, .Lpi_unsigned
-    testl %edx, %edx
-    jz    .Lp2_probe_reset
+    gas_test_jz l, %edx, .Lp2_probe_reset
     movq  $8, %rdx
     subq  %rax, %rdx
     movq  %rdx, saf_sp_delta(%rip)
@@ -2009,8 +1954,7 @@ asff_safety_check_file:
     jz    433f
     cmpq  $0, saf_if_depth(%rip)
     jg    4321f
-    testl %r12d, %r12d
-    jnz   .Lp2_next_stmt
+    gas_test_jnz l, %r12d, .Lp2_next_stmt
     gas_call_addr msg_s012, asff_saf_err
     jmp   .Lp2_next_stmt
 4321:
@@ -2028,8 +1972,7 @@ asff_safety_check_file:
     jz    .Lp2_next_stmt
     cmpq  $0, saf_macro_depth(%rip)
     jg    4341f
-    testl %r12d, %r12d
-    jnz   .Lp2_next_stmt
+    gas_test_jnz l, %r12d, .Lp2_next_stmt
     gas_call_addr msg_s012, asff_saf_err
     jmp   .Lp2_next_stmt
 4341:
@@ -2073,8 +2016,7 @@ asff_safety_check_file:
     movq  %rax, saf_clear_cursor(%rip)
 .Lp2_clear_next:
     call  asff_saf_clear_operand
-    testl %eax, %eax
-    jz    .Lp2_next_stmt
+    gas_test_jz l, %eax, .Lp2_next_stmt
     movl  $0x3024, saf_op1(%rip)        # $0
     jmp   .Lp2_macro_movq
 
@@ -2107,8 +2049,7 @@ asff_safety_check_file:
     scan_test s_branch_str_any
     jz    .Lp2_plain_insn
     call  asff_saf_read_str_branch
-    testl %eax, %eax
-    jz    .Lp2_next_stmt
+    gas_test_jz l, %eax, .Lp2_next_stmt
 
     # The aliases use static addresses. Check the input read, predicate call
     # and shared taken edge once, regardless of the number of aliases.
@@ -2172,14 +2113,11 @@ asff_safety_check_file:
 
 .Lp2_try_space_tab:
     call  asff_saf_test_branch
-    testl %eax, %eax
-    jnz   .Lp2_test_branch
+    gas_test_jnz l, %eax, .Lp2_test_branch
     call  asff_saf_space_tab_start
-    testq %rsi, %rsi
-    jz    .Lp2_plain_insn
+    gas_test_jz q, %rsi, .Lp2_plain_insn
     call  asff_saf_read_space_tab
-    testl %eax, %eax
-    jz    .Lp2_next_stmt
+    gas_test_jz l, %eax, .Lp2_next_stmt
     movq  $4, saf_branch_step(%rip)
 .Lp2_space_tab_next:
     decq  saf_branch_step(%rip)
@@ -2204,8 +2142,7 @@ asff_safety_check_file:
     movb  $0, saf_op2(%rip)
     movl  $0x656e6a, saf_mnem(%rip)      # jne
     leaq  saf_macro_args+3*GAS_ARG_SLOT(%rip), %rsi
-    testl %eax, %eax
-    je    .Lp2_space_tab_target
+    gas_test_jz l, %eax, .Lp2_space_tab_target
     movl  $0x656a, saf_mnem(%rip)        # je
     leaq  saf_macro_args+2*GAS_ARG_SLOT(%rip), %rsi
 .Lp2_space_tab_target:
@@ -2267,8 +2204,7 @@ asff_safety_check_file:
     cmpq  $0, saf_cpuid_line(%rip)
     je    .Lcpuid_instruction
     call  asff_cpuid_restore
-    testl %eax, %eax
-    jz    .Lcpuid_unrestored
+    gas_test_jz l, %eax, .Lcpuid_unrestored
     clear_qwords saf_cpuid_line, saf_cpuid_reg, saf_last_term
     jmp   .Lp2_next_stmt
 .Lcpuid_unrestored:
@@ -2286,8 +2222,7 @@ asff_safety_check_file:
     jne   .Lcpuid_next_save
     testq $1, saf_saved_mask(%rip)
     jnz   .Lcpuid_next_save
-    testl %r12d, %r12d
-    jnz   .Lcpuid_next_save
+    gas_test_jnz l, %r12d, .Lcpuid_next_save
     movq  saf_lineno(%rip), %rax
     movq  %rax, saf_cpuid_line(%rip)
     cmpq  $0, saf_cpuid_reg(%rip)
@@ -2349,8 +2284,7 @@ asff_safety_check_file:
     scan_test s_outl
     jz    51f
 509:
-    testl %r12d, %r12d
-    jnz   51f
+    gas_test_jnz l, %r12d, 51f
     gas_call_addr msg_s008, asff_saf_err
 
 51:
@@ -2385,10 +2319,8 @@ asff_safety_check_file:
     jz    52f
 511:
     gas_call_addr saf_op1, asff_is_bare_number
-    testl %eax, %eax
-    jz    52f
-    testl %r12d, %r12d
-    jnz   52f
+    gas_test_jz l, %eax, 52f
+    gas_test_jnz l, %r12d, 52f
     gas_call_addr msg_s005, asff_saf_err
 
 52:
@@ -2410,10 +2342,8 @@ asff_safety_check_file:
     cmpb  $'L', saf_op1+1(%rip)
     jne   53f
     gas_call_addr saf_op1, asff_has_local_label
-    testl %eax, %eax
-    jnz   53f
-    testl %r12d, %r12d
-    jnz   53f
+    gas_test_jnz l, %eax, 53f
+    gas_test_jnz l, %r12d, 53f
     gas_call_addr msg_s010, asff_saf_err
 
 53:
@@ -2424,8 +2354,7 @@ asff_safety_check_file:
     scan_prefix s_set
     jz    .Lsc_implicit
     gas_call_addr saf_op1, asff_sc_byte_bit
-    testq %rax, %rax
-    jz    .Lsc_implicit
+    gas_test_jz q, %rax, .Lsc_implicit
     orq   %rax, saf_sc_defined(%rip)
     jmp   54f
 .Lsc_implicit:
@@ -2473,8 +2402,7 @@ asff_safety_check_file:
     movb  $'(', (%rsi)
     movb  $0, 1(%rsi)
     call  asff_contains
-    testl %eax, %eax
-    jz    54f
+    gas_test_jz l, %eax, 54f
 533:
     gas_call_addr saf_op2, asff_sc_read_mask
     andq  saf_sc_taint(%rip), %rax
@@ -2491,8 +2419,7 @@ asff_safety_check_file:
     jz    61f
     cmpq  $0, saf_rax_ready(%rip)
     jne   601f
-    testl %r12d, %r12d
-    jnz   601f
+    gas_test_jnz l, %r12d, 601f
     gas_call_addr msg_s011, asff_saf_err
 601:
     movq  $3, saf_sc_taint(%rip)
@@ -2529,8 +2456,7 @@ asff_safety_check_file:
     movq  $1, saf_last_term(%rip)
     movl  %r12d, %edi
     call  asff_mem_on_ret
-    testl %r12d, %r12d
-    jnz   .Lp2_next_stmt
+    gas_test_jnz l, %r12d, .Lp2_next_stmt
     cmpq  $0, saf_is_start(%rip)
     je    622f
     gas_call_addr msg_s003, asff_saf_err
@@ -2601,8 +2527,7 @@ asff_safety_check_file:
     scan_test s_rsp
     jz    67f
     gas_call_addr saf_op1, asff_mem_rsp_displacement
-    testl %edx, %edx
-    jz    .Llea_rsp_unknown
+    gas_test_jz l, %edx, .Llea_rsp_unknown
     addq  %rax, saf_sp_delta(%rip)
     movq  %rax, %rdi
     testq %rdi, %rdi
@@ -2631,8 +2556,7 @@ asff_safety_check_file:
     scan_test s_rsp
     jz    67f
     gas_call_addr saf_op1, asff_parse_imm
-    testl %edx, %edx
-    jz    67f
+    gas_test_jz l, %edx, 67f
     subq  %rax, saf_sp_delta(%rip)
     movq  %rax, %rdi
     call  asff_mem_on_sub_rsp
@@ -2650,8 +2574,7 @@ asff_safety_check_file:
     scan_test s_rsp
     jz    67f
     gas_call_addr saf_op1, asff_parse_imm
-    testl %edx, %edx
-    jz    67f
+    gas_test_jz l, %edx, 67f
     addq  %rax, saf_sp_delta(%rip)
     movq  %rax, %rdi
     call  asff_mem_on_add_rsp
@@ -2670,8 +2593,7 @@ asff_safety_check_file:
     clear_qwords saf_last_term, saf_sp_delta
     call  asff_mem_on_leave
     movq  saf_push_depth(%rip), %rdx
-    testq %rdx, %rdx
-    jz    .Lp2_next_stmt
+    gas_test_jz q, %rdx, .Lp2_next_stmt
     leaq  saf_push_stack(%rip), %rdi
     cmpb  $2, -8(%rdi,%rdx,8)
     jne   .Lp2_next_stmt
@@ -2722,8 +2644,7 @@ asff_safety_check_file:
     clear_qwords saf_last_term
     cmpq  $0, saf_rdx_ready(%rip)
     jne   .Lp2_next_stmt
-    testl %r12d, %r12d
-    jnz   .Lp2_next_stmt
+    gas_test_jnz l, %r12d, .Lp2_next_stmt
     gas_call_addr msg_s006, asff_saf_err
     jmp   .Lp2_next_stmt
 
@@ -2769,8 +2690,7 @@ asff_safety_check_file:
     scan_test s_movq
     jz    .Lp2_next_stmt
     gas_call_addr saf_op1, asff_callee_bit
-    testl %eax, %eax
-    jz    .Lp2_next_stmt
+    gas_test_jz l, %eax, .Lp2_next_stmt
     pushq %rax
     scan_test_pair asff_contains, saf_op2, s_prsp
     jnz   711f
@@ -2794,15 +2714,13 @@ asff_safety_check_file:
     # Mark rax_ready if writing %rax/%eax/...
     movq  %r13, %rdi
     call  asff_is_rax_reg
-    testl %eax, %eax
-    jz    72f
+    gas_test_jz l, %eax, 72f
     movq  $1, saf_rax_ready(%rip)
 72:
     # Mark rdx_ready if writing %rdx/%edx/...
     movq  %r13, %rdi
     call  asff_is_rdx_reg
-    testl %eax, %eax
-    jz    73f
+    gas_test_jz l, %eax, 73f
     movq  $1, saf_rdx_ready(%rip)
 73:
     # S002 requires a known incoming save state.
@@ -2814,16 +2732,14 @@ asff_safety_check_file:
     jne   .Lp2_next_stmt
     movq  %r13, %rdi
     call  asff_callee_bit
-    testl %eax, %eax
-    jz    735f
+    gas_test_jz l, %eax, 735f
     movl  %eax, %ecx
     testq %rcx, saf_saved_mask(%rip)
     jnz   735f
     testq %rcx, saf_clob_warned(%rip)
     jnz   735f
     orq   %rcx, saf_clob_warned(%rip)
-    testl %r12d, %r12d
-    jnz   735f
+    gas_test_jnz l, %r12d, 735f
     gas_call_addr msg_s002_clob, asff_saf_err
 735:
     # xchg* also writes op1!
@@ -2831,16 +2747,14 @@ asff_safety_check_file:
     scan_prefix s_xchg
     jz    .Lp2_next_stmt
     gas_call_addr saf_op1, asff_callee_bit
-    testl %eax, %eax
-    jz    .Lp2_next_stmt
+    gas_test_jz l, %eax, .Lp2_next_stmt
     movl  %eax, %ecx
     testq %rcx, saf_saved_mask(%rip)
     jnz   .Lp2_next_stmt
     testq %rcx, saf_clob_warned(%rip)
     jnz   .Lp2_next_stmt
     orq   %rcx, saf_clob_warned(%rip)
-    testl %r12d, %r12d
-    jnz   .Lp2_next_stmt
+    gas_test_jnz l, %r12d, .Lp2_next_stmt
     gas_call_addr msg_s002_clob, asff_saf_err
     jmp   .Lp2_next_stmt
 
@@ -2879,8 +2793,7 @@ asff_safety_check_file:
 asff_saf_report_sc_read:
     notq  %rax
     andq  %rax, saf_sc_taint(%rip)
-    testl %r12d, %r12d
-    jnz   .Lsc_report_done
+    gas_test_jnz l, %r12d, .Lsc_report_done
     leaq  msg_s004(%rip), %rdi
     jmp   asff_saf_err
 .Lsc_report_done:
@@ -2900,8 +2813,7 @@ asff_saf_push:
     subq  $8, saf_sp_delta(%rip)
     call  asff_mem_on_push
     gas_call_addr saf_op1, asff_callee_bit
-    testl %eax, %eax
-    jz    .Lstack_push_done
+    gas_test_jz l, %eax, .Lstack_push_done
     movl  %eax, %ecx
     testq %rcx, saf_saved_mask(%rip)
     jnz   .Lstack_push_done
@@ -2930,20 +2842,17 @@ asff_saf_pop:
     notq  %rax
     andq  %rax, saf_sc_taint(%rip)
     gas_call_addr saf_op1, asff_is_rax_reg
-    testl %eax, %eax
-    jz    6511f
+    gas_test_jz l, %eax, 6511f
     movq  $1, saf_rax_ready(%rip)
 6511:
     gas_call_addr saf_op1, asff_is_rdx_reg
-    testl %eax, %eax
-    jz    6512f
+    gas_test_jz l, %eax, 6512f
     movq  $1, saf_rdx_ready(%rip)
 6512:
     gas_call_addr saf_op1, asff_callee_bit
     movl  %eax, %ecx
     movq  saf_push_depth(%rip), %rdx
-    testq %rdx, %rdx
-    jz    .Lpop_unsaved_slot
+    gas_test_jz q, %rdx, .Lpop_unsaved_slot
     leaq  saf_push_stack(%rip), %rdi
     movq  -8(%rdi,%rdx,8), %rax
     movq  %rax, %rdi
@@ -2963,8 +2872,7 @@ asff_saf_pop:
     jmp   .Lpop_report
 .Lpop_unsaved_slot:
     # An ordinary push/pop pair may use a register saved in another slot.
-    testl %ecx, %ecx
-    jz    .Lstack_pop_done
+    gas_test_jz l, %ecx, .Lstack_pop_done
     testq %rcx, saf_saved_mask(%rip)
     jnz   .Lstack_pop_done
     leaq  msg_s002_clob(%rip), %rdi
@@ -2977,8 +2885,7 @@ asff_saf_pop:
     jne   .Lstack_pop_done
     cmpq  $0, asff_mem_dyn_rsp(%rip)
     jne   .Lstack_pop_done
-    testl %r12d, %r12d
-    jnz   .Lstack_pop_done
+    gas_test_jnz l, %r12d, .Lstack_pop_done
     call  asff_saf_err
 .Lstack_pop_done:
     addq  $8, %rsp
@@ -2993,15 +2900,13 @@ asff_saf_stack_list:
     leaq  saf_op1(%rip), %r15
 .Lstack_arg:
     movzbl (%r13), %eax
-    testb %al, %al
-    jz    .Lstack_list_done
+    gas_test_jz b, %al, .Lstack_list_done
     gas_je_any b, %al, .Lstack_sep, $' ', $'\t', $',', $'"'
     movb  $'%', (%r15)
     movl  $1, %ecx
 .Lstack_reg:
     movzbl (%r13), %eax
-    testb %al, %al
-    jz    .Lstack_reg_done
+    gas_test_jz b, %al, .Lstack_reg_done
     gas_je_any b, %al, .Lstack_reg_done, $' ', $'\t', $',', $'"'
     cmpq  $191, %rcx
     jae   .Lstack_reg_advance
@@ -3192,8 +3097,7 @@ asff_saf_read_macro_args:
     cmpl  %r13d, %r15d
     jae   .Largs_next
     btrq  %r15, saf_args_pending(%rip)
-    testq %rcx, %rcx
-    jz    .Largs_next
+    gas_test_jz q, %rcx, .Largs_next
     imulq $GAS_ARG_SLOT, %r15, %rax
     leaq  saf_macro_args(%rip), %rdi
     addq  %rax, %rdi
@@ -3227,8 +3131,7 @@ asff_saf_clear_operand:
     movq  saf_clear_cursor(%rip), %rsi
 .Lclear_skip:
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    .Lclear_empty
+    gas_test_jz l, %eax, .Lclear_empty
     gas_je_any l, %eax, .Lclear_sep, $' ', $'\t', $','
     xorl  %r9d, %r9d
     call  asff_saf_macro_operand
@@ -3256,15 +3159,13 @@ asff_saf_macro_operand:
     xorl  %r8d, %r8d                 # quoted operand
 .Lmacro_operand_read:
     movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    .Lmacro_operand_done
+    gas_test_jz l, %eax, .Lmacro_operand_done
     cmpl  $'"', %eax
     jne   .Lmacro_operand_unquoted
     xorl  $1, %r8d
     jmp   .Lmacro_operand_advance
 .Lmacro_operand_unquoted:
-    testl %r8d, %r8d
-    jnz   .Lmacro_operand_copy
+    gas_test_jnz l, %r8d, .Lmacro_operand_copy
     cmpl  $'(', %eax
     jne   .Lmacro_operand_close_paren
     incl  %edx
@@ -3275,11 +3176,9 @@ asff_saf_macro_operand:
     decl  %edx
     jmp   .Lmacro_operand_copy
 .Lmacro_operand_separator:
-    testl %edx, %edx
-    jnz   .Lmacro_operand_copy
+    gas_test_jnz l, %edx, .Lmacro_operand_copy
     gas_je_any l, %eax, .Lmacro_operand_done, $' ', $'\t', $','
-    testl %r9d, %r9d
-    jz    .Lmacro_operand_copy
+    gas_test_jz l, %r9d, .Lmacro_operand_copy
     cmpb  $'=', %al
     je    .Lmacro_operand_done
 .Lmacro_operand_copy:
@@ -3319,8 +3218,7 @@ asff_comdat_kind:
     movzbl 17(%rdi), %ecx
     movl  $2, %eax
 .Lcomdat_boundary:
-    testl %ecx, %ecx
-    jz    .Lcomdat_done
+    gas_test_jz l, %ecx, .Lcomdat_done
     gas_je_space_tab l, %ecx, .Lcomdat_done
 .Lcomdat_unknown:
     xorl  %eax, %eax
