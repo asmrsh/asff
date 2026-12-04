@@ -44,4 +44,19 @@
     testl %eax, %eax
 .endm
 
+
+# Copy a static C string and return its end pointer in %rax.
+.macro scan_copy_text destination, text
+    leaq  \destination(%rip), %rdi
+    leaq  \text(%rip), %rsi
+    call  mem_strcpy
+.endm
+
+# Append a static C string at the end pointer in %rax.
+.macro scan_append_text text
+    movq  %rax, %rdi
+    leaq  \text(%rip), %rsi
+    call  mem_strcpy
+.endm
+
 .endif

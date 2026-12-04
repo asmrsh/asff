@@ -1617,9 +1617,7 @@ asff_safety_check_file:
     je    .Lp2_next
 
     # Copy cleaned line to saf_raw_line so we can split on unquoted ';' statements
-    leaq  saf_raw_line(%rip), %rdi
-    leaq  saf_line_buf(%rip), %rsi
-    call  mem_strcpy
+    scan_copy_text saf_raw_line, saf_line_buf
     leaq  saf_raw_line(%rip), %rax
     movq  %rax, saf_rest_ptr(%rip)
 
@@ -2101,9 +2099,7 @@ asff_safety_check_file:
     movq  $0x6c6c6163, saf_follow_mnem(%rip)  # call
     leaq  s_mem_streq(%rip), %rax
     movq  %rax, saf_follow_operand(%rip)
-    leaq  saf_op1(%rip), %rdi
-    leaq  saf_macro_args(%rip), %rsi
-    call  mem_strcpy
+    scan_copy_text saf_op1, saf_macro_args
     movq  $0x69647225, saf_op2(%rip)        # %rdi
     jmp   .Lp2_macro_movq
 
@@ -2136,15 +2132,11 @@ asff_safety_check_file:
     movq  $0x6c6c6163, saf_follow_mnem(%rip)  # call
     leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rax
     movq  %rax, saf_follow_operand(%rip)
-    leaq  saf_op1(%rip), %rdi
-    leaq  saf_macro_args(%rip), %rsi
-    call  mem_strcpy
+    scan_copy_text saf_op1, saf_macro_args
     leaq  saf_op1+GAS_ARG_SLOT-7(%rip), %rdx
     cmpq  %rdx, %rax
     cmovaq %rdx, %rax          # Reserve space for "(%rip)" and NUL.
-    movq  %rax, %rdi
-    leaq  s_rip_address(%rip), %rsi
-    call  mem_strcpy
+    scan_append_text s_rip_address
     leaq  saf_mnem(%rip), %rdi
     scan_test s_gas_test_cstr
     movq  $0x69647225, saf_op2(%rip)        # %rdi
@@ -2208,9 +2200,7 @@ asff_safety_check_file:
     movl  $0x00706d63, saf_mnem(%rip)    # cmp
     movzbl saf_case_width(%rip), %eax
     movw  %ax, saf_mnem+3(%rip)
-    leaq  saf_op2(%rip), %rdi
-    leaq  saf_macro_args(%rip), %rsi
-    call  mem_strcpy
+    scan_copy_text saf_op2, saf_macro_args
     jmp   .Lp2_plain_insn
 
 .Lp2_inc_jae:
@@ -2259,9 +2249,7 @@ asff_safety_check_file:
     leaq  saf_op1+GAS_ARG_SLOT-7(%rip), %rdx
     cmpq  %rdx, %rax
     cmovaq %rdx, %rax
-    movq  %rax, %rdi
-    leaq  s_rip_address(%rip), %rsi
-    call  mem_strcpy
+    scan_append_text s_rip_address
 .Lp2_macro_dst:
     movq  saf_macro_step(%rip), %rdx
     movzbl 5(%rdx), %ecx
@@ -3247,9 +3235,7 @@ asff_saf_case_begin:
     cmpb  $',', (%rsi)
     jne   .Lcase_not_found
     leaq  1(%rsi), %r12
-    leaq  saf_macro_args(%rip), %rdi
-    leaq  saf_op2(%rip), %rsi
-    call  mem_strcpy
+    scan_copy_text saf_macro_args, saf_op2
     cmpb  $0, saf_case_shared(%rip)
     je    .Lcase_start
     movq  %r12, %rsi

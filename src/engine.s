@@ -1318,9 +1318,7 @@ asff_walk_path:
     addq  $8, %rdi
     movq  %r12, %rsi
     call  mem_strcpy
-    movq  %rax, %rdi
-    leaq  str_slash(%rip), %rsi
-    call  mem_strcpy
+    scan_append_text str_slash
     movq  %rax, %rdi
     gas_pop rsi
     call  mem_strcpy
@@ -1510,15 +1508,18 @@ asff_append_u64:
     addq  %rdx, %rax
     ret
 
+# Append a counter at the end pointer in %rax.
+.macro append_counter counter
+    movq  \counter(%rip), %rdi
+    call  asff_append_u64
+.endm
+
 # Shared helper: print "<prefix><eng_files> file(s) checked)" as ok banner
 asff_print_ok_files:
     movq  %rdi, %rsi
     gas_call_addr eng_msg_buf, mem_strcpy
-    movq  eng_files(%rip), %rdi
-    call  asff_append_u64
-    movq  %rax, %rdi
-    leaq  msg_files_end(%rip), %rsi
-    call  mem_strcpy
+    append_counter eng_files
+    scan_append_text msg_files_end
     leaq  eng_msg_buf(%rip), %rdi
     jmp   clasm_print_ok
 
@@ -1554,19 +1555,11 @@ asff_run_check:
 2:
     cmpq  $0, eng_fixed_cnt(%rip)
     jle   25f
-    leaq  eng_msg_buf(%rip), %rdi
-    leaq  msg_fix_a(%rip), %rsi
-    call  mem_strcpy
-    movq  eng_fixed_cnt(%rip), %rdi
-    call  asff_append_u64
-    movq  %rax, %rdi
-    leaq  msg_fix_b(%rip), %rsi
-    call  mem_strcpy
-    movq  eng_fixed_files(%rip), %rdi
-    call  asff_append_u64
-    movq  %rax, %rdi
-    leaq  msg_fix_c(%rip), %rsi
-    call  mem_strcpy
+    scan_copy_text eng_msg_buf, msg_fix_a
+    append_counter eng_fixed_cnt
+    scan_append_text msg_fix_b
+    append_counter eng_fixed_files
+    scan_append_text msg_fix_c
     gas_call_addr eng_msg_buf, clasm_print_ok
 25:
     movq  eng_errors(%rip), %rax
@@ -1576,24 +1569,13 @@ asff_run_check:
     xorq  %rax, %rax
     ret
 3:
-    leaq  eng_msg_buf(%rip), %rdi
-    leaq  msg_found_a(%rip), %rsi
-    call  mem_strcpy
-    movq  eng_errors(%rip), %rdi
-    call  asff_append_u64
-    movq  %rax, %rdi
-    leaq  msg_found_b(%rip), %rsi
-    call  mem_strcpy
-    movq  eng_warnings(%rip), %rdi
-    call  asff_append_u64
-    movq  %rax, %rdi
-    leaq  msg_found_warn(%rip), %rsi
-    call  mem_strcpy
-    movq  eng_files(%rip), %rdi
-    call  asff_append_u64
-    movq  %rax, %rdi
-    leaq  msg_found_c(%rip), %rsi
-    call  mem_strcpy
+    scan_copy_text eng_msg_buf, msg_found_a
+    append_counter eng_errors
+    scan_append_text msg_found_b
+    append_counter eng_warnings
+    scan_append_text msg_found_warn
+    append_counter eng_files
+    scan_append_text msg_found_c
     cmpq  $0, eng_errors(%rip)
     jne   4f
     gas_call_addr msg_warn_prefix, std_eprint
@@ -1631,14 +1613,9 @@ asff_run_format:
 3:
     cmpq  $2, eng_mode(%rip)
     je    4f
-    leaq  eng_msg_buf(%rip), %rdi
-    leaq  msg_fmt_done(%rip), %rsi
-    call  mem_strcpy
-    movq  eng_reformatted(%rip), %rdi
-    call  asff_append_u64
-    movq  %rax, %rdi
-    leaq  msg_fmt_of(%rip), %rsi
-    call  mem_strcpy
+    scan_copy_text eng_msg_buf, msg_fmt_done
+    append_counter eng_reformatted
+    scan_append_text msg_fmt_of
     gas_call_addr eng_msg_buf, clasm_print_ok
     xorq  %rax, %rax
     ret
