@@ -13,6 +13,8 @@
 #   S011  syscall executed without setting syscall number in %rax
 #   S012  Unmatched .if/.ifdef/.ifndef/.endif or .macro/.endm directive
 
+.include "asmr-reuse/gas-macros/gas_call_addr.inc"
+.include "asmr-reuse/gas-macros/gas_test_cstr.inc"
 .include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
 .include "asmr-reuse/linux/linux_syscall0.inc"
@@ -881,37 +883,25 @@ asff_rcx_r11_mask:
     movq  %rdi, %r12
     xorl  %ebx, %ebx
 
-    leaq  r_rcx(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    gas_test_cstr r_rcx, asff_contains
     jnz   1f
     movq  %r12, %rdi
-    leaq  r_ecx(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    gas_test_cstr r_ecx, asff_contains
     jnz   1f
     movq  %r12, %rdi
-    leaq  r_cx(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    gas_test_cstr r_cx, asff_contains
     jnz   1f
     movq  %r12, %rdi
-    leaq  r_cl(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    gas_test_cstr r_cl, asff_contains
     jnz   1f
     movq  %r12, %rdi
-    leaq  r_ch(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    gas_test_cstr r_ch, asff_contains
     jz    2f
 1:
     orl   $1, %ebx
 2:
     movq  %r12, %rdi
-    leaq  r_r11(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
+    gas_test_cstr r_r11, asff_contains
     jz    3f
     orl   $2, %ebx
 3:
@@ -1472,8 +1462,7 @@ asff_safety_check_file:
     je    .Lp1_next
 
     # Pass cleaned line to memsafe Pass 1 (collects .rodata/.text/.data/.bss symbols & sizes)
-    leaq  saf_line_buf(%rip), %rdi
-    call  asff_mem_pass1_line
+    gas_call_addr saf_line_buf, asff_mem_pass1_line
 
     # Check .globl / .global
     leaq  saf_line_buf(%rip), %rdi
@@ -1747,8 +1736,7 @@ asff_safety_check_file:
     incq  %rsi
     jmp   301b
 303:
-    leaq  saf_line_buf(%rip), %rdi
-    call  mem_strcpy
+    gas_call_addr saf_line_buf, mem_strcpy
 
     # Ignore labels in non-text sections or inside macros
     cmpq  $0, saf_in_text(%rip)
@@ -1765,8 +1753,7 @@ asff_safety_check_file:
     jbe   .Lp2_local_lbl
 
     # Non-local label: check if global symbol
-    leaq  saf_tok(%rip), %rdi
-    call  asff_is_global_sym
+    gas_call_addr saf_tok, asff_is_global_sym
     testl %eax, %eax
     jz    .Lp2_internal_fn_lbl
 
@@ -1779,8 +1766,7 @@ asff_safety_check_file:
     jne   31f
     testl %r12d, %r12d
     jnz   31f
-    leaq  msg_s009(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s009, asff_saf_err
 31:
     # Start new function scope
     movq  $1, saf_in_func(%rip)
@@ -1808,10 +1794,8 @@ asff_safety_check_file:
     call  asff_mem_on_label
     cmpq  $0, saf_in_func(%rip)
     je    .Lp2_after_label
-    leaq  saf_tok(%rip), %rdi
-    call  asff_restore_label_snap
-    leaq  saf_tok(%rip), %rdi
-    call  asff_has_local_label
+    gas_call_addr saf_tok, asff_restore_label_snap
+    gas_call_addr saf_tok, asff_has_local_label
     testq %rcx, %rcx
     jz    35f
     cmpq  $0, 8(%rcx)
@@ -1841,12 +1825,10 @@ asff_safety_check_file:
     incq  %rsi
     jmp   .Lp2_lock_space
 .Lp2_lock_body:
-    leaq  saf_line_buf(%rip), %rdi
-    call  mem_strcpy
+    gas_call_addr saf_line_buf, mem_strcpy
     call  asff_split_insn
 .Lp2_prefix_done:
-    leaq  saf_mnem(%rip), %rdi
-    call  asff_comdat_kind
+    gas_call_addr saf_mnem, asff_comdat_kind
     testl %eax, %eax
     jnz   .Lp2_comdat_section
 
@@ -1916,8 +1898,7 @@ asff_safety_check_file:
     jne   .Lp2_next_stmt
     testl %r12d, %r12d
     jnz   .Lp2_next_stmt
-    leaq  msg_s007(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s007, asff_saf_err
     jmp   .Lp2_next_stmt
 .Lp2_comdat_section:
     movl  %eax, %r13d
@@ -1987,8 +1968,7 @@ asff_safety_check_file:
     scan_test s_cfi_off
     jz    .Lp2_after_probe
     # The operand is a bare integer in CFI.
-    leaq  saf_op1(%rip), %rdi
-    call  .Lpi_unsigned
+    gas_call_addr saf_op1, .Lpi_unsigned
     testl %edx, %edx
     jz    .Lp2_probe_reset
     movq  $8, %rdx
@@ -2031,8 +2011,7 @@ asff_safety_check_file:
     jg    4321f
     testl %r12d, %r12d
     jnz   .Lp2_next_stmt
-    leaq  msg_s012(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s012, asff_saf_err
     jmp   .Lp2_next_stmt
 4321:
     decq  saf_if_depth(%rip)
@@ -2051,8 +2030,7 @@ asff_safety_check_file:
     jg    4341f
     testl %r12d, %r12d
     jnz   .Lp2_next_stmt
-    leaq  msg_s012(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s012, asff_saf_err
     jmp   .Lp2_next_stmt
 4341:
     decq  saf_macro_depth(%rip)
@@ -2150,8 +2128,7 @@ asff_safety_check_file:
     clear_qwords saf_str_branch
     movl  $0x007a6e6a, saf_mnem(%rip)       # jnz
     movb  $0, saf_op2(%rip)
-    leaq  saf_op1(%rip), %rdi
-    call  mem_strcpy
+    gas_call_addr saf_op1, mem_strcpy
     jmp   .Lp2_plain_insn
 
 .Lp2_try_call_addr:
@@ -2232,8 +2209,7 @@ asff_safety_check_file:
     movl  $0x656a, saf_mnem(%rip)        # je
     leaq  saf_macro_args+2*GAS_ARG_SLOT(%rip), %rsi
 .Lp2_space_tab_target:
-    leaq  saf_op1(%rip), %rdi
-    call  mem_strcpy
+    gas_call_addr saf_op1, mem_strcpy
     jmp   .Lp2_plain_insn
 
 .Lp2_test_branch:
@@ -2375,8 +2351,7 @@ asff_safety_check_file:
 509:
     testl %r12d, %r12d
     jnz   51f
-    leaq  msg_s008(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s008, asff_saf_err
 
 51:
     # S005: Missing `$` immediate prefix on bare numeric operand
@@ -2409,14 +2384,12 @@ asff_safety_check_file:
     scan_prefix s_push
     jz    52f
 511:
-    leaq  saf_op1(%rip), %rdi
-    call  asff_is_bare_number
+    gas_call_addr saf_op1, asff_is_bare_number
     testl %eax, %eax
     jz    52f
     testl %r12d, %r12d
     jnz   52f
-    leaq  msg_s005(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s005, asff_saf_err
 
 52:
     # S010: Undefined local .L* branch/call target + branch snapshot
@@ -2430,21 +2403,18 @@ asff_safety_check_file:
     jz    53f
     jmp   522f
 521:
-    leaq  saf_op1(%rip), %rdi
-    call  asff_record_branch_snap
+    gas_call_addr saf_op1, asff_record_branch_snap
 522:
     cmpb  $'.', saf_op1(%rip)
     jne   53f
     cmpb  $'L', saf_op1+1(%rip)
     jne   53f
-    leaq  saf_op1(%rip), %rdi
-    call  asff_has_local_label
+    gas_call_addr saf_op1, asff_has_local_label
     testl %eax, %eax
     jnz   53f
     testl %r12d, %r12d
     jnz   53f
-    leaq  msg_s010(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s010, asff_saf_err
 
 53:
     # S004: Check if tainted %rcx / %r11 is READ by this instruction
@@ -2453,8 +2423,7 @@ asff_safety_check_file:
     leaq  saf_mnem(%rip), %rdi
     scan_prefix s_set
     jz    .Lsc_implicit
-    leaq  saf_op1(%rip), %rdi
-    call  asff_sc_byte_bit
+    gas_call_addr saf_op1, asff_sc_byte_bit
     testq %rax, %rax
     jz    .Lsc_implicit
     orq   %rax, saf_sc_defined(%rip)
@@ -2485,8 +2454,7 @@ asff_safety_check_file:
     leaq  saf_mnem(%rip), %rdi
     scan_prefix s_pop
     jnz   54f
-    leaq  saf_op1(%rip), %rdi
-    call  asff_sc_read_mask
+    gas_call_addr saf_op1, asff_sc_read_mask
     andq  saf_sc_taint(%rip), %rax
     jnz   535f
     # Also check op2 if it's a memory operand (has '(') OR cmp/test/add/sub/and/or/xor (reads op2 too)
@@ -2508,8 +2476,7 @@ asff_safety_check_file:
     testl %eax, %eax
     jz    54f
 533:
-    leaq  saf_op2(%rip), %rdi
-    call  asff_sc_read_mask
+    gas_call_addr saf_op2, asff_sc_read_mask
     andq  saf_sc_taint(%rip), %rax
     jz    54f
 535:
@@ -2526,8 +2493,7 @@ asff_safety_check_file:
     jne   601f
     testl %r12d, %r12d
     jnz   601f
-    leaq  msg_s011(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s011, asff_saf_err
 601:
     movq  $3, saf_sc_taint(%rip)
     clear_qwords saf_sc_defined, saf_rax_ready
@@ -2567,8 +2533,7 @@ asff_safety_check_file:
     jnz   .Lp2_next_stmt
     cmpq  $0, saf_is_start(%rip)
     je    622f
-    leaq  msg_s003(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s003, asff_saf_err
     jmp   .Lp2_next_stmt
 622:
     cmpq  $0, asff_saf_stack_unknown(%rip)
@@ -2577,13 +2542,11 @@ asff_safety_check_file:
     jne   .Lp2_next_stmt
     cmpq  $0, saf_sp_delta(%rip)
     je    623f
-    leaq  msg_s001(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s001, asff_saf_err
 623:
     cmpq  $0, saf_push_depth(%rip)
     je    .Lp2_next_stmt
-    leaq  msg_s002_unrest(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s002_unrest, asff_saf_err
     jmp   .Lp2_next_stmt
 
 63:
@@ -2637,8 +2600,7 @@ asff_safety_check_file:
     leaq  saf_op2(%rip), %rdi
     scan_test s_rsp
     jz    67f
-    leaq  saf_op1(%rip), %rdi
-    call  asff_mem_rsp_displacement
+    gas_call_addr saf_op1, asff_mem_rsp_displacement
     testl %edx, %edx
     jz    .Llea_rsp_unknown
     addq  %rax, saf_sp_delta(%rip)
@@ -2668,8 +2630,7 @@ asff_safety_check_file:
     leaq  saf_op2(%rip), %rdi
     scan_test s_rsp
     jz    67f
-    leaq  saf_op1(%rip), %rdi
-    call  asff_parse_imm
+    gas_call_addr saf_op1, asff_parse_imm
     testl %edx, %edx
     jz    67f
     subq  %rax, saf_sp_delta(%rip)
@@ -2688,8 +2649,7 @@ asff_safety_check_file:
     leaq  saf_op2(%rip), %rdi
     scan_test s_rsp
     jz    67f
-    leaq  saf_op1(%rip), %rdi
-    call  asff_parse_imm
+    gas_call_addr saf_op1, asff_parse_imm
     testl %edx, %edx
     jz    67f
     addq  %rax, saf_sp_delta(%rip)
@@ -2764,8 +2724,7 @@ asff_safety_check_file:
     jne   .Lp2_next_stmt
     testl %r12d, %r12d
     jnz   .Lp2_next_stmt
-    leaq  msg_s006(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s006, asff_saf_err
     jmp   .Lp2_next_stmt
 
 70:
@@ -2809,8 +2768,7 @@ asff_safety_check_file:
     leaq  saf_mnem(%rip), %rdi
     scan_test s_movq
     jz    .Lp2_next_stmt
-    leaq  saf_op1(%rip), %rdi
-    call  asff_callee_bit
+    gas_call_addr saf_op1, asff_callee_bit
     testl %eax, %eax
     jz    .Lp2_next_stmt
     pushq %rax
@@ -2866,15 +2824,13 @@ asff_safety_check_file:
     orq   %rcx, saf_clob_warned(%rip)
     testl %r12d, %r12d
     jnz   735f
-    leaq  msg_s002_clob(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s002_clob, asff_saf_err
 735:
     # xchg* also writes op1!
     leaq  saf_mnem(%rip), %rdi
     scan_prefix s_xchg
     jz    .Lp2_next_stmt
-    leaq  saf_op1(%rip), %rdi
-    call  asff_callee_bit
+    gas_call_addr saf_op1, asff_callee_bit
     testl %eax, %eax
     jz    .Lp2_next_stmt
     movl  %eax, %ecx
@@ -2885,8 +2841,7 @@ asff_safety_check_file:
     orq   %rcx, saf_clob_warned(%rip)
     testl %r12d, %r12d
     jnz   .Lp2_next_stmt
-    leaq  msg_s002_clob(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s002_clob, asff_saf_err
     jmp   .Lp2_next_stmt
 
 .Lp2_next:
@@ -2906,8 +2861,7 @@ asff_safety_check_file:
     je    82f
 81:
     movq  %rbp, saf_lineno(%rip)
-    leaq  msg_s012(%rip), %rdi
-    call  asff_saf_err
+    gas_call_addr msg_s012, asff_saf_err
 82:
     movq  saf_lbl_mask(%rip), %rsi
     cmpq  $(SAF_LABEL_CAP - 1), %rsi
@@ -2937,8 +2891,7 @@ asff_saf_push:
     subq  $8, %rsp
     cmpq  $0, saf_sc_taint(%rip)
     je    .Lstack_push_apply
-    leaq  saf_op1(%rip), %rdi
-    call  asff_sc_read_mask
+    gas_call_addr saf_op1, asff_sc_read_mask
     andq  saf_sc_taint(%rip), %rax
     jz    .Lstack_push_apply
     call  asff_saf_report_sc_read
@@ -2946,8 +2899,7 @@ asff_saf_push:
     clear_qwords saf_last_term
     subq  $8, saf_sp_delta(%rip)
     call  asff_mem_on_push
-    leaq  saf_op1(%rip), %rdi
-    call  asff_callee_bit
+    gas_call_addr saf_op1, asff_callee_bit
     testl %eax, %eax
     jz    .Lstack_push_done
     movl  %eax, %ecx
@@ -2974,24 +2926,20 @@ asff_saf_pop:
     addq  $8, saf_sp_delta(%rip)
     call  asff_mem_on_pop
     # Clear syscall taint / mark rax/rdx if popped into them
-    leaq  saf_op1(%rip), %rdi
-    call  asff_rcx_r11_mask
+    gas_call_addr saf_op1, asff_rcx_r11_mask
     notq  %rax
     andq  %rax, saf_sc_taint(%rip)
-    leaq  saf_op1(%rip), %rdi
-    call  asff_is_rax_reg
+    gas_call_addr saf_op1, asff_is_rax_reg
     testl %eax, %eax
     jz    6511f
     movq  $1, saf_rax_ready(%rip)
 6511:
-    leaq  saf_op1(%rip), %rdi
-    call  asff_is_rdx_reg
+    gas_call_addr saf_op1, asff_is_rdx_reg
     testl %eax, %eax
     jz    6512f
     movq  $1, saf_rdx_ready(%rip)
 6512:
-    leaq  saf_op1(%rip), %rdi
-    call  asff_callee_bit
+    gas_call_addr saf_op1, asff_callee_bit
     movl  %eax, %ecx
     movq  saf_push_depth(%rip), %rdx
     testq %rdx, %rdx

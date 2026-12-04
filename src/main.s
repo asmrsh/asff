@@ -1,6 +1,7 @@
 # src/main.s — asff v0.1.0 (Ruff for Assembly: fast linter & formatter in pure x86_64 GAS)
 # Powered by: std, clasm, toml
 
+.include "asmr-reuse/gas-macros/gas_call_addr.inc"
 .include "std/syscall.inc"
 .include "std/io.inc"
 .include "mem/mem.inc"
@@ -120,23 +121,19 @@ _start:
     asff_match_command cmd_check, .Lcheck
     asff_match_command cmd_format, .Lformat
 
-    leaq  str_bad_cmd(%rip), %rdi
-    call  clasm_print_err
+    gas_call_addr str_bad_cmd, clasm_print_err
     std_exit $2
 
 .Lver:
-    leaq  str_ver(%rip), %rdi
-    call  std_print
+    gas_call_addr str_ver, std_print
     std_exit $0
 
 .Lhelp:
-    leaq  str_help(%rip), %rdi
-    call  std_print
+    gas_call_addr str_help, std_print
     std_exit $0
 
 .Lrule:
-    leaq  str_rules(%rip), %rdi
-    call  std_print
+    gas_call_addr str_rules, std_print
     std_exit $0
 
 .Lcheck:

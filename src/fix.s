@@ -5,6 +5,7 @@
 # Never modifies lines annotated with `# asff: allow` / `# noqa`,
 # multi-statement `;` lines, label lines, macro bodies, or non-code sections.
 
+.include "asmr-reuse/gas-macros/gas_call_addr.inc"
 .include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
 .include "mem/mem.inc"
@@ -649,8 +650,7 @@ asff_fix_file_with_capacity:
 
     call  fx_parse_insn
     # Never touch label lines (mnem ends with ':')
-    leaq  fx_mnem(%rip), %rdi
-    call  mem_strlen
+    gas_call_addr fx_mnem, mem_strlen
     testq %rax, %rax
     jz    .Lfx_emit_orig
     leaq  fx_mnem(%rip), %rcx
@@ -665,8 +665,7 @@ asff_fix_file_with_capacity:
 .Lfx_p001_chk:
     fx_test_operand fx_op1, asff_perf_is_imm_zero
     jz    .Lfx_p003
-    leaq  fx_op2(%rip), %rdi
-    call  asff_perf_reg_to_32
+    gas_call_addr fx_op2, asff_perf_reg_to_32
     testq %rax, %rax
     jz    .Lfx_p003
     movq  %rax, %rbx                 # r32 ptr

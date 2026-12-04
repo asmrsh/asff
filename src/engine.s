@@ -1,6 +1,8 @@
 # src/engine.s — Pure x86_64 assembly linter & formatter engine for asff
 # Rules: W001, W002, W003, W004, N001, I001
 
+.include "asmr-reuse/gas-macros/gas_call_addr.inc"
+.include "asmr-reuse/gas-macros/gas_test_cstr.inc"
 .include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
 .include "linux/errno.inc"
@@ -174,19 +176,13 @@ asff_load_config:
 asff_is_asm_file:
     gas_push rbx
     movq  %rdi, %rbx
-    leaq  asff_ext_s(%rip), %rsi
-    call  mem_ends_with
-    testl %eax, %eax
+    gas_test_cstr asff_ext_s, mem_ends_with
     jnz   .Liaf_one
     movq  %rbx, %rdi
-    leaq  asff_ext_inc(%rip), %rsi
-    call  mem_ends_with
-    testl %eax, %eax
+    gas_test_cstr asff_ext_inc, mem_ends_with
     jnz   .Liaf_two
     movq  %rbx, %rdi
-    leaq  asff_ext_asm(%rip), %rsi
-    call  mem_ends_with
-    testl %eax, %eax
+    gas_test_cstr asff_ext_asm, mem_ends_with
     jnz   .Liaf_one
     xorl  %eax, %eax
     gas_pop rbx
@@ -217,8 +213,7 @@ asff_print_u64:
 asff_print_loc:
     gas_push rsi
     call  std_print
-    leaq  str_colon(%rip), %rdi
-    call  std_print
+    gas_call_addr str_colon, std_print
     gas_pop rdi
     jmp   asff_print_u64
 
@@ -348,8 +343,7 @@ asff_diag_flush:
 .Ldf_print:
     movq  diag_path(%rip), %rdi
     call  std_print
-    leaq  str_colon(%rip), %rdi
-    call  std_print
+    gas_call_addr str_colon, std_print
 
     xorq  %r15, %r15
 .Ldf_rloop:
@@ -357,8 +351,7 @@ asff_diag_flush:
     jge   .Ldf_rafter
     testq %r15, %r15
     jz    1f
-    leaq  str_comma(%rip), %rdi
-    call  std_print
+    gas_call_addr str_comma, std_print
 1:
     movq  %r15, %rax
     shlq  $4, %rax
@@ -369,8 +362,7 @@ asff_diag_flush:
     shlq  $4, %rax
     cmpq  32(%r12,%rax,1), %rbx
     jle   2f
-    leaq  str_dash(%rip), %rdi
-    call  std_print
+    gas_call_addr str_dash, std_print
     movq  %rbx, %rdi
     call  asff_print_u64
 2:
@@ -380,22 +372,18 @@ asff_diag_flush:
 .Ldf_rafter:
     cmpq  $0, 24(%r12)
     jle   1f
-    leaq  str_more_a(%rip), %rdi
-    call  std_print
+    gas_call_addr str_more_a, std_print
     movq  24(%r12), %rdi
     call  asff_print_u64
-    leaq  str_more_b(%rip), %rdi
-    call  std_print
+    gas_call_addr str_more_b, std_print
     jmp   2f
 1:
     cmpq  $1, 8(%r12)
     jle   2f
-    leaq  str_lparen(%rip), %rdi
-    call  std_print
+    gas_call_addr str_lparen, std_print
     movq  8(%r12), %rdi
     call  asff_print_u64
-    leaq  str_rparen(%rip), %rdi
-    call  std_print
+    gas_call_addr str_rparen, std_print
 2:
     movq  0(%r12), %rdi
     call  std_print
@@ -422,16 +410,13 @@ asff_diag_flush_summary:
     jge   3f
     cmpq  $0, 16(%r12)
     jle   2f
-    leaq  str_sum_a(%rip), %rdi
-    call  std_print
+    gas_call_addr str_sum_a, std_print
     movq  16(%r12), %rdi
     call  asff_print_u64
-    leaq  str_sum_b(%rip), %rdi
-    call  std_print
+    gas_call_addr str_sum_b, std_print
     movq  24(%r12), %rdi
     call  asff_print_u64
-    leaq  str_rparen(%rip), %rdi
-    call  std_print
+    gas_call_addr str_rparen, std_print
     movq  0(%r12), %rdi
     call  std_print
 2:
@@ -496,18 +481,14 @@ asff_detect_non_gas:
     cmpb  $'.', (%rbp)
     jne   7f
     movq  %rbp, %rdi
-    leaq  dng_gas_tbl(%rip), %rsi
-    call  asff_match_prefix_tbl
-    testl %eax, %eax
+    gas_test_cstr dng_gas_tbl, asff_match_prefix_tbl
     jz    7f
     addq  $2, %r14
     jmp   .Ldng_scan_chars
 7:
     # Check RGBDS / Intel / Z80 keywords at start of line
     movq  %rbp, %rdi
-    leaq  dng_for_tbl(%rip), %rsi
-    call  asff_match_prefix_tbl
-    testl %eax, %eax
+    gas_test_cstr dng_for_tbl, asff_match_prefix_tbl
     jz    .Ldng_scan_chars
     addq  $2, %r15
 
@@ -889,8 +870,7 @@ asff_check_file:
     incq  eng_errors(%rip)
     movq  %r12, %rdi
     call  std_eprint
-    leaq  msg_fix_write(%rip), %rdi
-    call  std_eprint
+    gas_call_addr msg_fix_write, std_eprint
 .Lchk_fix_cleanup:
     movq  eng_out_cap(%rip), %rsi
     testq %rsi, %rsi
@@ -1053,16 +1033,11 @@ asff_check_file:
     movq  %r12, %rdi
     movq  %rbp, %rsi
     call  asff_print_loc
-    leaq  msg_n001_a(%rip), %rdi
-    call  std_print
-    leaq  eng_sym_buf(%rip), %rdi
-    call  std_print
-    leaq  msg_n001_b(%rip), %rdi
-    call  std_print
-    leaq  eng_prefix(%rip), %rdi
-    call  std_print
-    leaq  msg_n001_c(%rip), %rdi
-    call  std_print
+    gas_call_addr msg_n001_a, std_print
+    gas_call_addr eng_sym_buf, std_print
+    gas_call_addr msg_n001_b, std_print
+    gas_call_addr eng_prefix, std_print
+    gas_call_addr msg_n001_c, std_print
 
 .Lnext_line:
     movq  %rbx, %r14
@@ -1272,12 +1247,10 @@ asff_format_file:
     call  std_write_file
     jmp   .Lfmt_done
 6:
-    leaq  msg_fmt_need(%rip), %rdi
-    call  std_print
+    gas_call_addr msg_fmt_need, std_print
     movq  %r12, %rdi
     call  std_print
-    leaq  str_nl(%rip), %rdi
-    call  std_print
+    gas_call_addr str_nl, std_print
 
 .Lfmt_done:
     gas_pop r15, r14, r13, r12, rbx
@@ -1356,9 +1329,7 @@ asff_walk_path:
     gas_push rdi
     cmpq  $0, eng_no_ignore(%rip)
     jne   .Lwjoin
-    leaq  dir_build(%rip), %rsi
-    call  mem_streq
-    testl %eax, %eax
+    gas_test_cstr dir_build, mem_streq
     jnz   .Lwskip_pop
     jmp   .Lwjoin
 .Lwskip_pop:
@@ -1581,8 +1552,7 @@ asff_append_u64:
 # Shared helper: print "<prefix><eng_files> file(s) checked)" as ok banner
 asff_print_ok_files:
     movq  %rdi, %rsi
-    leaq  eng_msg_buf(%rip), %rdi
-    call  mem_strcpy
+    gas_call_addr eng_msg_buf, mem_strcpy
     movq  eng_files(%rip), %rdi
     call  asff_append_u64
     movq  %rax, %rdi
@@ -1616,12 +1586,10 @@ asff_run_check:
 
     cmpq  $0, eng_skipped_dial(%rip)
     jle   2f
-    leaq  str_note_dial_a(%rip), %rdi
-    call  std_print
+    gas_call_addr str_note_dial_a, std_print
     movq  eng_skipped_dial(%rip), %rdi
     call  asff_print_u64
-    leaq  str_note_dial_b(%rip), %rdi
-    call  std_print
+    gas_call_addr str_note_dial_b, std_print
 2:
     cmpq  $0, eng_fixed_cnt(%rip)
     jle   25f
@@ -1638,14 +1606,12 @@ asff_run_check:
     movq  %rax, %rdi
     leaq  msg_fix_c(%rip), %rsi
     call  mem_strcpy
-    leaq  eng_msg_buf(%rip), %rdi
-    call  clasm_print_ok
+    gas_call_addr eng_msg_buf, clasm_print_ok
 25:
     movq  eng_errors(%rip), %rax
     orq   eng_warnings(%rip), %rax
     jne   3f
-    leaq  msg_all_ok(%rip), %rdi
-    call  asff_print_ok_files
+    gas_call_addr msg_all_ok, asff_print_ok_files
     xorq  %rax, %rax
     ret
 3:
@@ -1669,16 +1635,12 @@ asff_run_check:
     call  mem_strcpy
     cmpq  $0, eng_errors(%rip)
     jne   4f
-    leaq  msg_warn_prefix(%rip), %rdi
-    call  std_eprint
-    leaq  eng_msg_buf(%rip), %rdi
-    call  std_eprint
-    leaq  msg_check_nl(%rip), %rdi
-    call  std_eprint
+    gas_call_addr msg_warn_prefix, std_eprint
+    gas_call_addr eng_msg_buf, std_eprint
+    gas_call_addr msg_check_nl, std_eprint
     jmp   5f
 4:
-    leaq  eng_msg_buf(%rip), %rdi
-    call  clasm_print_err
+    gas_call_addr eng_msg_buf, clasm_print_err
 5:
     movq  $1, %rax
     ret
@@ -1703,8 +1665,7 @@ asff_run_format:
 
     cmpq  $0, eng_reformatted(%rip)
     jne   3f
-    leaq  msg_fmt_clean(%rip), %rdi
-    call  asff_print_ok_files
+    gas_call_addr msg_fmt_clean, asff_print_ok_files
     xorq  %rax, %rax
     ret
 3:
@@ -1718,8 +1679,7 @@ asff_run_format:
     movq  %rax, %rdi
     leaq  msg_fmt_of(%rip), %rsi
     call  mem_strcpy
-    leaq  eng_msg_buf(%rip), %rdi
-    call  clasm_print_ok
+    gas_call_addr eng_msg_buf, clasm_print_ok
     xorq  %rax, %rax
     ret
 4:
