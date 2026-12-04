@@ -69,7 +69,7 @@ s_start:    .asciz "_start"
 .irp name, ret, retq, jmp, jmpq, ud2, call, callq, syscall, pushq, push, popq, pop, gas_push, gas_pop
 s_\name: .asciz "\name"
 .endr
-.irp name, gas_clear_qwords, std_exit, linux_syscall, linux_sysl
+.irp name, gas_clear_qwords, gas_raxne, std_exit, linux_syscall, linux_sysl
 s_\name: .asciz "\name"
 .endr
 .irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
@@ -221,6 +221,7 @@ saf_macro_args: .space GAS_ARG_COUNT*GAS_ARG_SLOT
 saf_branch_step: .space 8
 saf_macro_step: .space 8
 saf_case_cursor: .space 8
+saf_case_jump: .space 8
 saf_case_width: .space 1
 saf_case_shared: .space 1
 saf_follow_mnem: .space 8
@@ -2245,7 +2246,8 @@ asff_safety_check_file:
     call  mem_strcpy
     leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rax
     movq  %rax, saf_follow_operand(%rip)
-    movq  $0x656a, saf_follow_mnem(%rip)  # je
+    movq  saf_case_jump(%rip), %rax
+    movq  %rax, saf_follow_mnem(%rip)
     movl  $0x00706d63, saf_mnem(%rip)    # cmp
     movzbl saf_case_width(%rip), %eax
     movw  %ax, saf_mnem+3(%rip)
@@ -3300,10 +3302,25 @@ asff_saf_read_str_branch:
     addq  $8, %rsp
     ret
 
-# Parse the positional gas_je_any and gas_je_cases forms.
+# Parse positional immediate-compare branch macros.
 # Retain the comparison operand and consume each immediate/target pair on demand.
 asff_saf_case_begin:
     gas_push r12
+    movq  $0x656a, saf_case_jump(%rip)   # je
+    leaq  saf_line_buf(%rip), %rdi
+    scan_prefix s_gas_raxne
+    jz    .Lcase_try_cases
+    leaq  saf_line_buf+9(%rip), %r12
+    movzbl (%r12), %eax
+    gas_je_space_tab l, %eax, .Lcase_raxne
+    jmp   .Lcase_not_found
+.Lcase_raxne:
+    movq  $0x656e6a, saf_case_jump(%rip) # jne
+    movb  $0, saf_case_shared(%rip)
+    movb  $'q', saf_case_width(%rip)
+    movq  $0x78617225, saf_macro_args(%rip) # %rax
+    jmp   .Lcase_start
+.Lcase_try_cases:
     leaq  saf_line_buf(%rip), %rdi
     scan_prefix s_gas_je_cases
     jz    .Lcase_try_any
@@ -3369,7 +3386,13 @@ asff_saf_case_next:
     jne   .Lcase_end
     leaq  1(%rsi), %r12
     leaq  saf_op2(%rip), %rsi
-    gas_call_addr saf_op1, mem_strcpy
+    leaq  saf_op1(%rip), %rdi
+    cmpq  $0x656e6a, saf_case_jump(%rip) # jne via gas_raxne
+    jne   .Lcase_copy_immediate
+    movb  $'$', (%rdi)
+    incq  %rdi
+.Lcase_copy_immediate:
+    call  mem_strcpy
     movq  %r12, %rsi
     call  asff_saf_case_operand
     gas_test_jz q, %rcx, .Lcase_end

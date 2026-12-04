@@ -109,6 +109,22 @@ sed '/linux_sysl/a\    movq %rcx, %rax' \
     "$TMP/linux-syscall32.s" > "$TMP/linux-syscall32-taint.s"
 expect_rule "linux-syscall32-clobbers-rcx" "S004" "$TMP/linux-syscall32-taint.s" --no-asm
 
+cat > "$TMP/cmp-jne.s" <<'EOF'
+.text
+.globl asff_cmp_jne
+asff_cmp_jne:
+    subq $8, %rsp
+    gas_raxne 4, .Lmismatch
+    addq $8, %rsp
+    ret
+.Lmismatch:
+    addq $8, %rsp
+    ret
+EOF
+expect_clean "compare-inequality-tracks-stack-on-both-edges" "$TMP/cmp-jne.s" --no-asm
+sed 's/\.Lmismatch$/.Lmissing/' "$TMP/cmp-jne.s" > "$TMP/cmp-jne-missing.s"
+expect_rule "compare-inequality-checks-target" "S010" "$TMP/cmp-jne-missing.s" --no-asm
+
 # T02: Stack sub/add mismatch (subq $32 vs addq $24)
 cat > "$TMP/t02.s" <<'EOF'
 .text
