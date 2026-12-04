@@ -228,6 +228,27 @@ sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/value=%dil/value=%cl/
     "$TMP/space-tab-branch.s" > "$TMP/space-tab-taint.s"
 expect_rule "space-tab-branch-tainted-comparison" "S004" "$TMP/space-tab-taint.s"
 
+for jump in jz jnz js; do
+    cat > "$TMP/test-$jump.s" <<EOF
+.text
+.globl asff_test_branch
+asff_test_branch:
+    subq \$16, %rsp
+    gas_test_$jump target=.Lbranch, width=b, value=%dil
+    addq \$16, %rsp
+    ret
+.Lbranch:
+    addq \$16, %rsp
+    ret
+EOF
+    expect_clean "test-$jump-balanced-keyword-target" "$TMP/test-$jump.s" --no-asm
+    sed '/^\.Lbranch:$/ {n; d;}' "$TMP/test-$jump.s" > "$TMP/test-$jump-leak.s"
+    expect_rule "test-$jump-stack-leak" "S001" "$TMP/test-$jump-leak.s" --no-asm
+done
+sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/value=%dil/value=%cl/' \
+    "$TMP/test-jz.s" > "$TMP/test-jz-taint.s"
+expect_rule "test-jz-tainted-register" "S004" "$TMP/test-jz-taint.s" --no-asm
+
 cat > "$TMP/comdat.s" <<'EOF'
 .include "gas-macros/elf.inc"
 .data
