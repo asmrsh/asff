@@ -1468,35 +1468,34 @@ asff_safety_check_file:
     scan_prefix s_global
     jz    .Lp1_chk_local_lbl
 .Lp1_globl:
-    leaq  saf_line_buf(%rip), %rdi
+    leaq  saf_line_buf(%rip), %r12
     # skip directive token
 11:
-    movzbl (%rdi), %eax
+    movzbl (%r12), %eax
     gas_test_jz l, %eax, .Lp1_next
-    gas_je_space_tab l, %eax, 12f
-    incq  %rdi
+    gas_je_space_tab l, %eax, .Lp1_globl_next
+    incq  %r12
     jmp   11b
-12:
-    movzbl (%rdi), %eax
-    scan_space_tab_branch l, %eax, 121f, 13f
-121:
-    incq  %rdi
-    jmp   12b
-13:
+.Lp1_globl_skip:
+    incq  %r12
+.Lp1_globl_next:
+    movzbl (%r12), %eax
+    gas_je_any l, %eax, .Lp1_globl_skip, $' ', $'\t', $','
+    gas_test_jz l, %eax, .Lp1_next
+    gas_je_any l, %eax, .Lp1_next, $'#', $';', $'\r'
     xorl  %edx, %edx
 14:
-    movzbl (%rdi,%rdx,1), %eax
+    movzbl (%r12,%rdx,1), %eax
     gas_test_jz l, %eax, 15f
-    gas_je_space_tab l, %eax, 15f
-    cmpl  $',', %eax
-    je    15f
+    gas_je_any l, %eax, 15f, $' ', $'\t', $',', $'#', $';', $'\r'
     incq  %rdx
     jmp   14b
 15:
-    gas_test_jz q, %rdx, .Lp1_next
+    movq  %r12, %rdi
+    addq  %rdx, %r12
     movq  %rdx, %rsi
     call  asff_glb_ht_insert
-    jmp   .Lp1_next
+    jmp   .Lp1_globl_next
 
 .Lp1_chk_local_lbl:
     call  asff_mark_eh_edge

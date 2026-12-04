@@ -53,6 +53,21 @@ asff_t01:
 EOF
 expect_rule "T01-stack-leak" "S001" "$TMP/t01.s"
 
+cat > "$TMP/global-list.s" <<'EOF'
+.text
+.global one,two, three # three public entry points
+one:
+    ret
+two:
+    ret
+three:
+    pushq %rbx
+    ret
+EOF
+expect_rule "global-list-checks-last-function" "S001" "$TMP/global-list.s"
+sed '/pushq/d' "$TMP/global-list.s" > "$TMP/global-list-clean.s"
+expect_clean "global-list-balanced-functions" "$TMP/global-list-clean.s"
+
 # T02: Stack sub/add mismatch (subq $32 vs addq $24)
 cat > "$TMP/t02.s" <<'EOF'
 .text
