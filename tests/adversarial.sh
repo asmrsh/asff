@@ -192,6 +192,12 @@ sed 's/gas_pop r12 rbx/gas_pop r12/' "$TMP/stack-macro.s" > "$TMP/stack-macro-le
 expect_rule "stack-macro-leak" "S001" "$TMP/stack-macro-leak.s"
 sed 's/gas_pop r12 rbx/gas_pop rbx, r12/' "$TMP/stack-macro.s" > "$TMP/stack-macro-order.s"
 expect_rule "stack-macro-pop-order" "S002" "$TMP/stack-macro-order.s"
+sed -E 's/gas_push /gas_cfi_push 16, /g; s/gas_pop /gas_cfi_pop 16, /g' "$TMP/stack-macro.s" > "$TMP/cfi-stack.s"
+expect_clean "cfi-stack-list-instruction-order" "$TMP/cfi-stack.s" --no-asm
+sed 's/16, /16 /g' "$TMP/cfi-stack.s" > "$TMP/cfi-stack-spaces.s"
+expect_clean "cfi-stack-list-space-separated-operands" "$TMP/cfi-stack-spaces.s" --no-asm
+sed 's/gas_cfi_pop 16, r12 rbx/gas_cfi_pop 16, r12/' "$TMP/cfi-stack.s" > "$TMP/cfi-stack-leak.s"
+expect_rule "cfi-stack-list-missing-pop" "S001" "$TMP/cfi-stack-leak.s" --no-asm
 cat > "$TMP/stack-macro-syscall.s" <<'EOF'
 .include "gas-macros/stack.inc"
 .text

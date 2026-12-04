@@ -66,7 +66,7 @@ s_lock:     .asciz "lock"
 s_set:      .asciz "set"
 s_start:    .asciz "_start"
 
-.irp name, ret, retq, jmp, jmpq, ud2, call, callq, syscall, pushq, push, popq, pop, gas_push, gas_pop
+.irp name, ret, retq, jmp, jmpq, ud2, call, callq, syscall, pushq, push, popq, pop, gas_push, gas_pop, gas_cfi_push, gas_cfi_pop
 s_\name: .asciz "\name"
 .endr
 .irp name, gas_clear_qwords, gas_raxne, std_exit, linux_syscall, linux_sysl
@@ -2093,12 +2093,39 @@ asff_safety_check_file:
 .Lp2_try_gas_pop:
     leaq  saf_mnem(%rip), %rdi
     scan_test s_gas_pop
-    jz    .Lp2_try_gas_clear
+    jz    .Lp2_try_cfi_push
     leaq  saf_line_buf+7(%rip), %rdi
     leaq  asff_saf_pop(%rip), %rsi
 .Lp2_stack_list:
     call  asff_saf_stack_list
     jmp   .Lp2_next_stmt
+
+.Lp2_try_cfi_push:
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_gas_cfi_push
+    jz    .Lp2_try_cfi_pop
+    leaq  saf_line_buf+12(%rip), %rdi
+    leaq  asff_saf_push(%rip), %rsi
+    jmp   .Lp2_cfi_stack
+.Lp2_try_cfi_pop:
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_gas_cfi_pop
+    jz    .Lp2_try_gas_clear
+    leaq  saf_line_buf+11(%rip), %rdi
+    leaq  asff_saf_pop(%rip), %rsi
+.Lp2_cfi_stack:
+    # The first operand is the initial CFA offset.
+    movzbl (%rdi), %eax
+    gas_je_space_tab b, %al, .Lp2_cfi_stack_space
+.Lp2_skip_cfa:
+    movzbl (%rdi), %eax
+    gas_test_jz b, %al, .Lp2_next_stmt
+    gas_je_any b, %al, .Lp2_stack_list, $',', $' ', $'\t'
+    incq  %rdi
+    jmp   .Lp2_skip_cfa
+.Lp2_cfi_stack_space:
+    incq  %rdi
+    jmp   .Lp2_cfi_stack
 
 .Lp2_try_gas_clear:
     leaq  saf_mnem(%rip), %rdi
