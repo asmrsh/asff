@@ -5,6 +5,7 @@
 # Never modifies lines annotated with `# asff: allow` / `# noqa`,
 # multi-statement `;` lines, label lines, macro bodies, or non-code sections.
 
+.include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
 .include "std/mem.inc"
 .include "std/io.inc"
@@ -218,9 +219,7 @@ fx_make_guard:
 
 # Quick scan buffer [rdi..rsi) for `.ifndef` -> eax = 1 if present, 0 if missing
 fx_has_ifndef:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
+    gas_push rbx, r12, r13
     movq  %rdi, %r12
     movq  %rsi, %r13
 1:
@@ -264,15 +263,11 @@ fx_has_ifndef:
     jmp   1b
 .Lhi_yes:
     movl  $1, %eax
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r13, r12, rbx
     ret
 .Lhi_no:
     xorl  %eax, %eax
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r13, r12, rbx
     ret
 
 # Parse fx_code_buf into fx_mnem, fx_op1, fx_op2
@@ -408,12 +403,7 @@ asff_fix_file:
 # Internal entry also takes output capacity in %r10.
 .globl asff_fix_file_with_capacity
 asff_fix_file_with_capacity:
-    pushq %rbp
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbp, rbx, r12, r13, r14, r15
     subq  $48, %rsp
     # Stack frame:
     #  0(%rsp) = path
@@ -990,10 +980,5 @@ asff_fix_file_with_capacity:
     xorl  %edx, %edx
 3:
     addq  $48, %rsp
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
-    popq  %rbp
+    gas_pop r15, r14, r13, r12, rbx, rbp
     ret

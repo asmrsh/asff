@@ -9,6 +9,7 @@
 #   P007  Zero-offset `leaq (%r64), %r64` used as register copy -> use `movq`
 #   P008  Redundant `jmp` to immediately following label
 
+.include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
 .include "std/mem.inc"
 .include "std/io.inc"
@@ -226,8 +227,7 @@ perf_base_buf:  .space 64
 
 # Helper: check if C-string %rdi is in NULL-terminated pointer array %rsi -> eax = 1/0
 perf_in_tbl:
-    pushq %r12
-    pushq %r13
+    gas_push r12, r13
     movq  %rdi, %r12
     movq  %rsi, %r13
 1:
@@ -242,20 +242,17 @@ perf_in_tbl:
     jmp   1b
 2:
     xorl  %eax, %eax
-    popq  %r13
-    popq  %r12
+    gas_pop r13, r12
     ret
 3:
     movl  $1, %eax
-    popq  %r13
-    popq  %r12
+    gas_pop r13, r12
     ret
 
 # Map 64-bit or 32-bit zeroable GPR (%rdi) -> 32-bit GPR static string ptr (%rax), or 0
 .globl asff_perf_reg_to_32
 asff_perf_reg_to_32:
-    pushq %r12
-    pushq %r13
+    gas_push r12, r13
     movq  %rdi, %r12
     leaq  perf_z32_tbl(%rip), %r13
 1:
@@ -270,13 +267,11 @@ asff_perf_reg_to_32:
     jmp   1b
 2:
     xorl  %eax, %eax
-    popq  %r13
-    popq  %r12
+    gas_pop r13, r12
     ret
 3:
     movq  8(%r13), %rax
-    popq  %r13
-    popq  %r12
+    gas_pop r13, r12
     ret
 
 # Check if %rdi is a 64-bit GPR (%rax..%r15) -> eax = 1/0
@@ -344,8 +339,7 @@ asff_perf_pow2_shift:
 # Extract pure zero-offset base register from "(%r64)" in %rdi -> copy "%r64" to %rsi, eax = 1/0
 .globl asff_perf_extract_zero_lea_base
 asff_perf_extract_zero_lea_base:
-    pushq %r12
-    pushq %r13
+    gas_push r12, r13
     movq  %rdi, %r12
     movq  %rsi, %r13
     cmpb  $'(', (%r12)
@@ -376,13 +370,11 @@ asff_perf_extract_zero_lea_base:
     movb  $0, (%r13,%rcx,1)
     movq  %r13, %rdi
     call  asff_perf_is_gpr64
-    popq  %r13
-    popq  %r12
+    gas_pop r13, r12
     ret
 .Lez_no:
     xorl  %eax, %eax
-    popq  %r13
-    popq  %r12
+    gas_pop r13, r12
     ret
 
 # Lookahead: check if RFLAGS may be live after current line
@@ -391,10 +383,7 @@ asff_perf_extract_zero_lea_base:
 # Returns: rax = 1 (flags live / conservative) or 0 (flags definitely dead)
 .globl asff_perf_flags_live
 asff_perf_flags_live:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
+    gas_push rbx, r12, r13, r14
     movq  %rdi, %r12         # cursor
     movq  %rsi, %r13         # buf_end
     xorq  %r14, %r14         # lines scanned (cap at 16)
@@ -614,17 +603,11 @@ asff_perf_flags_live:
 
 .Lfl_dead:
     xorl  %eax, %eax
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r14, r13, r12, rbx
     ret
 .Lfl_live:
     movl  $1, %eax
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r14, r13, r12, rbx
     ret
 
 # Lookahead for P008: check if next non-empty/non-comment line is "<target_label>:"
@@ -632,10 +615,7 @@ asff_perf_flags_live:
 # Returns: eax = 1 if matches, 0 otherwise
 .globl asff_perf_next_label_matches
 asff_perf_next_label_matches:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
+    gas_push rbx, r12, r13, r14
     movq  %rdi, %r12         # cursor
     movq  %rsi, %r13         # buf_end
     movq  %rdx, %r14         # target_label
@@ -705,10 +685,7 @@ asff_perf_next_label_matches:
     movb  $0, -1(%rdi,%rdx,1)
     movq  %r14, %rsi
     call  asff_scan_streq
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r14, r13, r12, rbx
     ret
 
 .Lnl_skip:
@@ -720,10 +697,7 @@ asff_perf_next_label_matches:
 
 .Lnl_no:
     xorl  %eax, %eax
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r14, r13, r12, rbx
     ret
 
 # ============================================================================
@@ -735,9 +709,7 @@ asff_perf_next_label_matches:
 # ============================================================================
 .globl asff_perf_check_insn
 asff_perf_check_insn:
-    pushq %r12
-    pushq %r13
-    pushq %r14
+    gas_push r12, r13, r14
     testl %edi, %edi
     jnz   .Lpc_done
     movq  %rsi, %r12         # line_end
@@ -1015,9 +987,7 @@ asff_perf_check_insn:
     call  asff_saf_warn
 
 .Lpc_done:
-    popq  %r14
-    popq  %r13
-    popq  %r12
+    gas_pop r14, r13, r12
     ret
 
 .section .rodata

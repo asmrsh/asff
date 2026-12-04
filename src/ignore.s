@@ -1,6 +1,7 @@
 # src/ignore.s — Pure x86_64 `.gitignore` + Regex file matcher for asff
 # Zero libc, zero heap allocation, SysV AMD64 ABI compliant.
 
+.include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
 .include "std/syscall.inc"
 .include "std/mem.inc"
@@ -60,12 +61,7 @@ asff_ignore_restore:
 # ============================================================================
 .globl asff_ignore_load_dir
 asff_ignore_load_dir:
-    pushq %rbp
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbp, rbx, r12, r13, r14, r15
     subq  $24, %rsp
     movq  %rdi, %r12           # dir_path
 
@@ -230,12 +226,7 @@ asff_ignore_load_dir:
 
 .Lign_load_done:
     addq  $24, %rsp
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
-    popq  %rbp
+    gas_pop r15, r14, r13, r12, rbx, rbp
     ret
 
 # ============================================================================
@@ -244,9 +235,7 @@ asff_ignore_load_dir:
 # Supports: * (non-/), ** (any incl. /), ? (non-/), [a-z]/[!a-z], \x
 # ============================================================================
 asff_glob_match:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
+    gas_push rbx, r12, r13
     movq  %rdi, %r12           # pat
     movq  %rsi, %r13           # txt
 
@@ -360,9 +349,7 @@ asff_glob_match:
 .Lgm_fail:
     xorl  %eax, %eax
 .Lgm_ret:
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r13, r12, rbx
     ret
 
 # Shared char-class matcher: rdi = ptr to '[', rsi = char to test
@@ -426,12 +413,7 @@ asff_match_char_class:
 # ============================================================================
 .globl asff_ignore_match
 asff_ignore_match:
-    pushq %rbp
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbp, rbx, r12, r13, r14, r15
     subq  $24, %rsp
 
     cmpq  $0, ign_rule_cnt(%rip)
@@ -526,12 +508,7 @@ asff_ignore_match:
     xorq  %rax, %rax
 .Lim_ret:
     addq  $24, %rsp
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
-    popq  %rbp
+    gas_pop r15, r14, r13, r12, rbx, rbp
     ret
 
 # ============================================================================
@@ -541,11 +518,7 @@ asff_ignore_match:
 # ============================================================================
 .globl asff_regex_match
 asff_regex_match:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbx, r12, r13, r14, r15
     movq  %rdi, %r12           # regex start
     movq  %rsi, %r13           # text
 
@@ -598,18 +571,12 @@ asff_regex_match:
 .Lrx_fail:
     xorl  %eax, %eax
 .Lrx_ret:
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r15, r14, r13, r12, rbx
     ret
 
 # Match one '|' branch [rdi..rsi) against text rdx (unanchored unless '^')
 asff_rx_match_branch:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
+    gas_push rbx, r12, r13
     movq  %rdi, %r12           # pat start
     movq  %rsi, %r13           # pat end
     movq  %rdx, %rbx           # text cursor
@@ -641,9 +608,7 @@ asff_rx_match_branch:
 .Lrxb_fail:
     xorl  %eax, %eax
 .Lrxb_ret:
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r13, r12, rbx
     ret
 
 # Advance one regex atom starting at %rdi (bound %rsi) -> rax = atom end ptr
@@ -711,12 +676,7 @@ asff_rx_match_atom:
 
 # Anchored regex match at current position: rdi=pat, rsi=pat_end, rdx=txt
 asff_rx_here:
-    pushq %rbp
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbp, rbx, r12, r13, r14, r15
     subq  $8, %rsp
     movq  %rdi, %r12           # pat
     movq  %rsi, %r13           # pat_end
@@ -823,10 +783,5 @@ asff_rx_here:
     xorl  %eax, %eax
 .Lrxh_ret:
     addq  $8, %rsp
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
-    popq  %rbp
+    gas_pop r15, r14, r13, r12, rbx, rbp
     ret

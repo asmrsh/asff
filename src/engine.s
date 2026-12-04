@@ -1,6 +1,7 @@
 # src/engine.s — Pure x86_64 assembly linter & formatter engine for asff
 # Rules: W001, W002, W003, W004, N001, I001
 
+.include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
 .include "std/syscall.inc"
 .include "std/mem.inc"
@@ -300,11 +301,7 @@ asff_diag_emit:
 
 # Flush compressed diagnostics for the current file (and fold cross-file repeats)
 asff_diag_flush:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbx, r12, r13, r14, r15
 
     leaq  diag_slots(%rip), %r12
     movq  diag_slot_cnt(%rip), %r13
@@ -406,18 +403,12 @@ asff_diag_flush:
 
 .Ldf_done:
     movq  $0, diag_slot_cnt(%rip)
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r15, r14, r13, r12, rbx
     ret
 
 # Print cross-file suppressed template summaries at end of `asff check`
 asff_diag_flush_summary:
-    pushq %r12
-    pushq %r13
-    pushq %r14
+    gas_push r12, r13, r14
 
     leaq  diag_glob_tbl(%rip), %r12
     movq  diag_glob_cnt(%rip), %r13
@@ -444,20 +435,13 @@ asff_diag_flush_summary:
     incq  %r14
     jmp   1b
 3:
-    popq  %r14
-    popq  %r13
-    popq  %r12
+    gas_pop r14, r13, r12
     ret
 
 # Detect non-x86_64 / non-GAS assembly dialect (RGBDS, NASM, Z80, ARM, etc.)
 #   rdi = buf, rsi = len -> rax = 1 (unsupported non-GAS) / 0 (GAS x86_64)
 asff_detect_non_gas:
-    pushq %rbp
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbp, rbx, r12, r13, r14, r15
 
     movq  %rdi, %r12           # cursor
     # Cap scan to first 8192 bytes for O(1) speed
@@ -573,18 +557,12 @@ asff_detect_non_gas:
     jle   9f
     movq  $1, %rax
 9:
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
-    popq  %rbp
+    gas_pop r15, r14, r13, r12, rbx, rbp
     ret
 
 # Helper: check if string %rdi starts with any NUL-separated prefix in %rsi (double-NUL terminated)
 asff_match_prefix_tbl:
-    pushq %r12
-    pushq %r13
+    gas_push r12, r13
     movq  %rdi, %r12
     movq  %rsi, %r13
 1:
@@ -602,8 +580,7 @@ asff_match_prefix_tbl:
 2:
     xorl  %eax, %eax
 3:
-    popq  %r13
-    popq  %r12
+    gas_pop r13, r12
     ret
 
 .section .rodata
@@ -672,8 +649,7 @@ dng_for_tbl:
 # Load full file into eng_cur_buf (static eng_file_buf if <= 256KB, else mmap).
 # rdi = path -> rax = bytes read (or <0 on error)
 eng_load_file:
-    pushq %r12
-    pushq %r13
+    gas_push r12, r13
     movq  %rdi, %r12
     leaq  eng_file_buf(%rip), %rax
     movq  %rax, eng_cur_buf(%rip)
@@ -706,13 +682,11 @@ eng_load_file:
     movq  eng_cur_buf(%rip), %rsi
     movq  %r13, %rdx
     call  std_read_file
-    popq  %r13
-    popq  %r12
+    gas_pop r13, r12
     ret
 .Lelf_fail:
     movq  $-1, %rax
-    popq  %r13
-    popq  %r12
+    gas_pop r13, r12
     ret
 
 eng_free_file:
@@ -776,9 +750,7 @@ asff_as_start:
 # Wait for the child and replay stderr at the normal assembler diagnostic
 # position. rdi = pid, rsi = fd. Return zero only for a successful child.
 asff_as_finish:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
+    gas_push rbx, r12, r13
     subq  $16, %rsp
     movq  %rdi, %r12
     movq  %rsi, %r13
@@ -834,19 +806,12 @@ asff_as_finish:
     syscall
     movl  %ebx, %eax
     addq  $16, %rsp
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r13, r12, rbx
     ret
 
 # Lint one file: rdi = path, rsi = file_type (1=.s/.asm, 2=.inc)
 asff_check_file:
-    pushq %rbp
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbp, rbx, r12, r13, r14, r15
     subq  $24, %rsp
     movq  %rdi, %r12          # path
     movq  %rsi, 0(%rsp)       # file_type
@@ -1033,12 +998,10 @@ asff_check_file:
     jmp   61b
 63:
     # Check .ifndef (for I001)
-    pushq %rdi
-    pushq %rcx
+    gas_push rdi, rcx
     leaq  str_ifndef(%rip), %rsi
     call  std_starts_with
-    popq  %rcx
-    popq  %rdi
+    gas_pop rcx, rdi
     testl %eax, %eax
     jz    7f
     movq  $1, 8(%rsp)
@@ -1048,12 +1011,10 @@ asff_check_file:
     cmpb  $0, eng_prefix(%rip)
     je    .Lnext_line
 
-    pushq %rdi
-    pushq %rcx
+    gas_push rdi, rcx
     leaq  str_globl(%rip), %rsi
     call  std_starts_with
-    popq  %rcx
-    popq  %rdi
+    gas_pop rcx, rdi
     testl %eax, %eax
     jz    .Lnext_line
     addq  $6, %rdi
@@ -1216,21 +1177,12 @@ asff_check_file:
 .Lchk_done:
     call  eng_free_file
     addq  $24, %rsp
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
-    popq  %rbp
+    gas_pop r15, r14, r13, r12, rbx, rbp
     ret
 
 # Format one file: rdi = path
 asff_format_file:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbx, r12, r13, r14, r15
     movq  %rdi, %r12
 
     leaq  eng_file_buf(%rip), %rsi
@@ -1347,20 +1299,12 @@ asff_format_file:
     call  std_print
 
 .Lfmt_done:
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r15, r14, r13, r12, rbx
     ret
 
 # Process a path (file or directory): rdi = path, rsi = depth
 asff_walk_path:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbx, r12, r13, r14, r15
     subq  $1048, %rsp         # [rsp..1023] = child path, 1024 = dents_len, 1032 = ign_saved
     movq  %rdi, %r12
     movq  %rsi, %r13
@@ -1524,19 +1468,12 @@ asff_walk_path:
 
 .Lwalk_done:
     addq  $1048, %rsp
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r15, r14, r13, r12, rbx
     ret
 
 # Find value following flag rdi or rsi in argv[2..argc-1] -> rax = val_ptr or 0
 asff_find_flag_val:
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push r12, r13, r14, r15
     movq  %rdi, %r12
     movq  %rsi, %r13
     movq  asff_g_argc(%rip), %r14
@@ -1568,10 +1505,7 @@ asff_find_flag_val:
 3:
     movq  8(%r15,%rcx,8), %rax
 4:
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
+    gas_pop r15, r14, r13, r12
     ret
 
 # Parse common flags (--no-ignore, --match/-m, --exclude/-e)
@@ -1604,58 +1538,38 @@ asff_find_target:
     jge   2f
     movq  (%rdx,%r8,8), %rdi
     # Skip value-taking flags (--match/-m/--exclude/-e) + their argument
-    pushq %rcx
-    pushq %rdx
-    pushq %r8
+    gas_push rcx, rdx, r8
     leaq  str_flag_match(%rip), %rsi
     call  std_streq
-    popq  %r8
-    popq  %rdx
-    popq  %rcx
+    gas_pop r8, rdx, rcx
     testl %eax, %eax
     jnz   11f
     movq  (%rdx,%r8,8), %rdi
-    pushq %rcx
-    pushq %rdx
-    pushq %r8
+    gas_push rcx, rdx, r8
     leaq  str_flag_m(%rip), %rsi
     call  std_streq
-    popq  %r8
-    popq  %rdx
-    popq  %rcx
+    gas_pop r8, rdx, rcx
     testl %eax, %eax
     jnz   11f
     movq  (%rdx,%r8,8), %rdi
-    pushq %rcx
-    pushq %rdx
-    pushq %r8
+    gas_push rcx, rdx, r8
     leaq  str_flag_excl(%rip), %rsi
     call  std_streq
-    popq  %r8
-    popq  %rdx
-    popq  %rcx
+    gas_pop r8, rdx, rcx
     testl %eax, %eax
     jnz   11f
     movq  (%rdx,%r8,8), %rdi
-    pushq %rcx
-    pushq %rdx
-    pushq %r8
+    gas_push rcx, rdx, r8
     leaq  str_flag_e(%rip), %rsi
     call  std_streq
-    popq  %r8
-    popq  %rdx
-    popq  %rcx
+    gas_pop r8, rdx, rcx
     testl %eax, %eax
     jnz   11f
 
     movq  (%rdx,%r8,8), %rdi
-    pushq %rcx
-    pushq %rdx
-    pushq %r8
+    gas_push rcx, rdx, r8
     call  clasm_is_flag
-    popq  %r8
-    popq  %rdx
-    popq  %rcx
+    gas_pop r8, rdx, rcx
     testl %eax, %eax
     jz    3f
     incq  %r8

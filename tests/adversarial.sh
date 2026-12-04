@@ -97,6 +97,42 @@ asff_t04:
 EOF
 expect_rule "T04-swapped-pop" "S002" "$TMP/t04.s"
 
+cat > "$TMP/stack-macro.s" <<'EOF'
+.include "gas-macros/stack.inc"
+.text
+.globl asff_stack_macro
+asff_stack_macro:
+    gas_push rbx, r12, r13
+    movq  $1, %rbx
+    movq  $2, %r12
+    movq  $3, %r13
+    testq %rdi, %rdi
+    je    .Lstack_fail
+    gas_pop r13, r12, rbx
+    ret
+.Lstack_fail:
+    popq  %r13
+    gas_pop r12 rbx
+    ret
+EOF
+expect_clean "stack-macro-balanced-mixed-branches" "$TMP/stack-macro.s"
+sed 's/gas_pop r12 rbx/gas_pop r12/' "$TMP/stack-macro.s" > "$TMP/stack-macro-leak.s"
+expect_rule "stack-macro-leak" "S001" "$TMP/stack-macro-leak.s"
+sed 's/gas_pop r12 rbx/gas_pop rbx, r12/' "$TMP/stack-macro.s" > "$TMP/stack-macro-order.s"
+expect_rule "stack-macro-pop-order" "S002" "$TMP/stack-macro-order.s"
+cat > "$TMP/stack-macro-syscall.s" <<'EOF'
+.include "gas-macros/stack.inc"
+.text
+.globl asff_stack_macro_syscall
+asff_stack_macro_syscall:
+    movq  $39, %rax
+    syscall
+    gas_push rcx, r11
+    gas_pop r11, rcx
+    ret
+EOF
+expect_rule "stack-macro-tainted-push" "S004" "$TMP/stack-macro-syscall.s"
+
 # T05: Sneaky 32-bit/8-bit subregister clobber of callee-saved reg (%r12d / %bl)
 cat > "$TMP/t05.s" <<'EOF'
 .text

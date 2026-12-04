@@ -13,6 +13,7 @@
 #   M011  In-place pointer truncation or address formed from a narrowed pointer copy
 #   M012  Runtime W^X violation (`mmap`/`mprotect` with `PROT_WRITE | PROT_EXEC`)
 
+.include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
 .include "std/mem.inc"
 .include "std/io.inc"
@@ -279,8 +280,7 @@ mem_copy_stmt:      .space 64 + 192 + 192
 # Helper: map register string %rdi -> eax = 0..15, or -1 if not a GP register
 # ============================================================================
 asff_mem_reg_id:
-    pushq %rbx
-    pushq %r12
+    gas_push rbx, r12
     movq  %rdi, %r12
     cmpb  $'%', (%r12)
     jne   .Lmri_none
@@ -289,7 +289,10 @@ asff_mem_reg_id:
     cmpb  $'r', 1(%r12)
     jne   .Lmri_tbl
     movzbl 2(%r12), %eax
-    gas_je_any l, %eax, .Lmri_r89, $'8', $'9'
+    cmpl  $'8', %eax          # Keep branch edges visible to the source verifier.
+    je    .Lmri_r89
+    cmpl  $'9', %eax
+    je    .Lmri_r89
     cmpl  $'1', %eax
     jne   .Lmri_tbl
     movzbl 3(%r12), %ecx
@@ -307,8 +310,7 @@ asff_mem_reg_id:
     jne   .Lmri_none
 1:
     leal  10(%rcx), %eax
-    popq  %r12
-    popq  %rbx
+    gas_pop r12, rbx
     ret
 
 .Lmri_r89:
@@ -323,8 +325,7 @@ asff_mem_reg_id:
     cmpb  $0, 4(%r12)
     jne   .Lmri_none
 3:
-    popq  %r12
-    popq  %rbx
+    gas_pop r12, rbx
     ret
 
 .Lmri_tbl:
@@ -341,14 +342,12 @@ asff_mem_reg_id:
     jmp   5b
 6:
     movq  8(%rbx), %rax
-    popq  %r12
-    popq  %rbx
+    gas_pop r12, rbx
     ret
 
 .Lmri_none:
     movl  $-1, %eax
-    popq  %r12
-    popq  %rbx
+    gas_pop r12, rbx
     ret
 
 # ============================================================================
@@ -443,9 +442,7 @@ asff_mem_parse_s64:
 # Helper: parse AT&T memory operand %rdi into mem_op_* globals
 # ============================================================================
 asff_mem_parse_op:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
+    gas_push rbx, r12, r13
     movq  %rdi, %r12
 
     clear_qwords mem_op_valid, mem_op_has_disp, mem_op_disp
@@ -641,9 +638,7 @@ asff_mem_parse_op:
     movq  %rax, mem_op_idx(%rip)
 
 .Lmpo_done:
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r13, r12, rbx
     ret
 
 # Parse a plain displacement(%rsp) from the LEA source.
@@ -678,8 +673,7 @@ asff_mem_rsp_displacement:
 # Helper: find symbol %rdi in mem_sym_names -> eax = index (0..cnt-1) or -1
 # ============================================================================
 asff_mem_find_sym:
-    pushq %rbx
-    pushq %r12
+    gas_push rbx, r12
     movq  %rdi, %r12
     cmpb  $0, (%r12)
     je    2f
@@ -698,13 +692,11 @@ asff_mem_find_sym:
     jmp   1b
 2:
     movl  $-1, %eax
-    popq  %r12
-    popq  %rbx
+    gas_pop r12, rbx
     ret
 3:
     movl  %ebx, %eax
-    popq  %r12
-    popq  %rbx
+    gas_pop r12, rbx
     ret
 
 # ============================================================================
@@ -928,9 +920,7 @@ asff_mem_check_narrow:
 #   edi = reg_id, esi = is_write (0/1), edx = suppress
 # ============================================================================
 asff_mem_check_reg_ptr:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
+    gas_push rbx, r12, r13
     movl  %edi, %ecx
     movq  $1, %rbx
     shlq  %cl, %rbx           # rbx = 1 << reg_id
@@ -981,9 +971,7 @@ asff_mem_check_reg_ptr:
     leaq  msg_m003(%rip), %rdi
     call  asff_saf_err
 4:
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r13, r12, rbx
     ret
 
 # ============================================================================
@@ -991,9 +979,7 @@ asff_mem_check_reg_ptr:
 #   edi = is_write (0=read, 1=write), esi = suppress_flag
 # ============================================================================
 asff_mem_check_deref:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
+    gas_push rbx, r12, r13
     movl  %edi, %ebx          # is_write
     movl  %esi, %r12d         # suppress
 
@@ -1059,13 +1045,11 @@ asff_mem_check_deref:
     # An index may intentionally contain integer address bits. Check the base.
     testq %rdx, mem_narrow_mask(%rip)
     jz    .Lmcd_check_null
-    pushq %rcx
-    pushq %rdx
+    gas_push rcx, rdx
     movq  %rdx, %rdi
     movl  %r12d, %esi
     call  asff_mem_check_narrow
-    popq  %rdx
-    popq  %rcx
+    gas_pop rdx, rcx
 .Lmcd_check_null:
     # 2) M004: Null pointer dereference (when base is NULL and no index reg)
     cmpq  $-1, mem_op_idx(%rip)
@@ -1077,12 +1061,10 @@ asff_mem_check_deref:
     andq  %rax, mem_null_mask(%rip)
     testl %r12d, %r12d
     jnz   20f
-    pushq %rcx
-    pushq %rdx
+    gas_push rcx, rdx
     leaq  msg_m004(%rip), %rdi
     call  asff_saf_err
-    popq  %rdx
-    popq  %rcx
+    gas_pop rdx, rcx
 
 20:
     # 3) M005: Use-after-free (dereferencing munmap-ed pointer)
@@ -1093,12 +1075,10 @@ asff_mem_check_deref:
     andq  %rax, mem_freed_mask(%rip)
     testl %r12d, %r12d
     jnz   30f
-    pushq %rcx
-    pushq %rdx
+    gas_push rcx, rdx
     leaq  msg_m005_uaf(%rip), %rdi
     call  asff_saf_err
-    popq  %rdx
-    popq  %rcx
+    gas_pop rdx, rcx
 
 30:
     # 4) M006: Unchecked syscall return pointer dereference
@@ -1107,12 +1087,10 @@ asff_mem_check_deref:
     movq  $0, mem_unchecked_mask(%rip)
     testl %r12d, %r12d
     jnz   40f
-    pushq %rcx
-    pushq %rdx
+    gas_push rcx, rdx
     leaq  msg_m006(%rip), %rdi
     call  asff_saf_err
-    popq  %rdx
-    popq  %rcx
+    gas_pop rdx, rcx
 
 40:
     # 5) M003: Indirect write through .rodata/.text-tainted pointer
@@ -1122,12 +1100,10 @@ asff_mem_check_deref:
     jz    45f
     testl %r12d, %r12d
     jnz   45f
-    pushq %rcx
-    pushq %rdx
+    gas_push rcx, rdx
     leaq  msg_m003(%rip), %rdi
     call  asff_saf_err
-    popq  %rdx
-    popq  %rcx
+    gas_pop rdx, rcx
 
 45:
     # 6) M009: Bounded pointer OOB (base != %rbp, %rsp and no index reg)
@@ -1316,16 +1292,13 @@ asff_mem_check_deref:
     call  asff_saf_err
 
 .Lmcd_done:
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r13, r12, rbx
     ret
 
 # eax = width for a plain move, negative source width for a zero-extending
 # load, or zero for any other mnemonic.
 asff_mem_raw_move_width:
-    pushq %rbx
-    pushq %r12
+    gas_push rbx, r12
     movq  %rdi, %r12
     leaq  mem_raw_moves(%rip), %rbx
 .Lraw_move_next:
@@ -1342,15 +1315,13 @@ asff_mem_raw_move_width:
 .Lraw_move_match:
     movl  8(%rbx), %eax
 .Lraw_move_done:
-    popq  %r12
-    popq  %rbx
+    gas_pop r12, rbx
     ret
 
 # rdi = operand, esi = carrier GPR id (-1 for XMM).
 # Check aliases, including uses of a GPR in a memory address.
 asff_mem_copy_uses_carrier:
-    pushq %rbx
-    pushq %r12
+    gas_push rbx, r12
     movq  %rdi, %r12
     movl  %esi, %ebx
     testl %ebx, %ebx
@@ -1377,8 +1348,7 @@ asff_mem_copy_uses_carrier:
 .Lcopy_uses_yes:
     movl  $1, %eax
 .Lcopy_uses_done:
-    popq  %r12
-    popq  %rbx
+    gas_pop r12, rbx
     ret
 
 # Read the next physical line into mem_copy_line, trimming leading whitespace
@@ -1472,9 +1442,7 @@ asff_mem_copy_line_kind:
 # rdi = branch line end, rsi = file end, edx = budget.
 # rax = target line end or 0, edx = remaining budget.
 asff_mem_copy_forward_target:
-    pushq %r12
-    pushq %r13
-    pushq %r14
+    gas_push r12, r13, r14
     movq  %rdi, %r12
     movq  %rsi, %r13
     movl  %edx, %r14d
@@ -1515,9 +1483,7 @@ asff_mem_copy_forward_target:
 .Lcopy_target_fail:
     xorl  %eax, %eax
 .Lcopy_target_done:
-    popq  %r14
-    popq  %r13
-    popq  %r12
+    gas_pop r14, r13, r12
     ret
 
 # Scalar AT&T suffix accepted by the branch walker.
@@ -1534,10 +1500,7 @@ asff_mem_copy_scalar_suffix:
 # rdi = store line end, rsi = file end, edx = carrier GPR.
 # eax = 1 if the register is consumed as a value/address before it is overwritten.
 asff_mem_copy_value_after_store:
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push r12, r13, r14, r15
     movq  %rdi, %r12
     movq  %rsi, %r13
     movl  %edx, %r14d
@@ -1646,10 +1609,7 @@ asff_mem_copy_value_after_store:
 .Lcopy_value_unknown:
     xorl  %eax, %eax
 .Lcopy_value_done:
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
+    gas_pop r15, r14, r13, r12
     ret
 
 asff_mem_copy_address_matches:
@@ -1668,11 +1628,7 @@ asff_mem_copy_address_matches:
 # Return 0 without a proven copy, 1 for a copy, or 2 for a copy followed by
 # an observed value use. The destination's later use remains unknown.
 asff_mem_local_byte_copy:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbx, r12, r13, r14, r15
     subq  $32, %rsp
     movl  $0, 8(%rsp)         # path crosses a branch
     movq  $0, 16(%rsp)        # deferred fallthrough cursor
@@ -1925,11 +1881,7 @@ asff_mem_local_byte_copy:
     xorl  %eax, %eax
 .Llocal_copy_done:
     addq  $32, %rsp
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r15, r14, r13, r12, rbx
     ret
 
 # edi = write flag as for asff_mem_access_width. Accept MOVQ and
@@ -2152,9 +2104,7 @@ asff_mem_reset_file:
 #   rdi = cleaned NUL-terminated line
 .globl asff_mem_pass1_line
 asff_mem_pass1_line:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
+    gas_push rbx, r12, r13
     movq  %rdi, %r12
 
     # 1) Section switches
@@ -2511,9 +2461,7 @@ asff_mem_pass1_line:
     movq  $-1, (%rcx,%rbx,8)
 
 .Lmp1_done:
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r13, r12, rbx
     ret
 
 .globl asff_mem_reset_func
@@ -2683,8 +2631,7 @@ asff_mem_on_ret:
 .globl asff_mem_on_syscall
 asff_mem_on_syscall:
     movq  $0, mem_stack_ptr_slots(%rip)
-    pushq %rbx
-    pushq %r12
+    gas_push rbx, r12
     movl  %edi, %r12d
     movq  mem_reg_imm(%rip), %rbx   # rbx = sysno (%rax imm, or -1)
 
@@ -2801,8 +2748,7 @@ asff_mem_on_syscall:
     jne   51f
     orq   $1, mem_ptr_mask(%rip)
 51:
-    popq  %r12
-    popq  %rbx
+    gas_pop r12, rbx
     ret
 
 # ============================================================================
@@ -2810,12 +2756,7 @@ asff_mem_on_syscall:
 # ============================================================================
 .globl asff_mem_check_insn
 asff_mem_check_insn:
-    pushq %rbp
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbp, rbx, r12, r13, r14, r15
     movl  %edi, %r12d         # r12d = suppress_flag
 
     # 1) std / cld (M008)
@@ -3953,10 +3894,5 @@ asff_mem_check_insn:
     call  asff_mem_check_narrow
 
 .Lmci_done:
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
-    popq  %rbp
+    gas_pop r15, r14, r13, r12, rbx, rbp
     ret

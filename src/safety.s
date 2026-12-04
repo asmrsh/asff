@@ -13,6 +13,7 @@
 #   S011  syscall executed without setting syscall number in %rax
 #   S012  Unmatched .if/.ifdef/.ifndef/.endif or .macro/.endm directive
 
+.include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
 .include "std/syscall.inc"
 .include "std/mem.inc"
@@ -77,6 +78,8 @@ s_pushq:    .asciz "pushq"
 s_push:     .asciz "push"
 s_popq:     .asciz "popq"
 s_pop:      .asciz "pop"
+s_gas_push: .asciz "gas_push"
+s_gas_pop:  .asciz "gas_pop"
 s_subq:     .asciz "subq"
 s_sub:      .asciz "sub"
 s_addq:     .asciz "addq"
@@ -379,8 +382,7 @@ asff_scan_starts_with:
 # Helper: check if C-string %rdi contains substring %rsi -> eax = 1/0
 .globl asff_contains
 asff_contains:
-    pushq %r12
-    pushq %r13
+    gas_push r12, r13
     movq  %rdi, %r12
     movq  %rsi, %r13
 1:
@@ -395,21 +397,17 @@ asff_contains:
     jmp   1b
 2:
     xorl  %eax, %eax
-    popq  %r13
-    popq  %r12
+    gas_pop r13, r12
     ret
 3:
     movl  $1, %eax
-    popq  %r13
-    popq  %r12
+    gas_pop r13, r12
     ret
 
 # Helper: strip comments (respecting "...") & trim ws from [rdi..rsi) -> saf_line_buf
 # Returns eax = 1 if line has inline suppression (# asff: allow / # noqa), 0 otherwise
 asff_clean_line:
-    pushq %rbx
-    pushq %r12
-    pushq %r13
+    gas_push rbx, r12, r13
     movq  %rdi, %r12         # start
     movq  %rsi, %r13         # end
     xorl  %ebx, %ebx         # in_quote
@@ -512,9 +510,7 @@ asff_clean_line:
     jmp   25b
 26:
     movl  %r8d, %eax
-    popq  %r13
-    popq  %r12
-    popq  %rbx
+    gas_pop r13, r12, rbx
     ret
 
 # Helper: 64-bit FNV-1a hash of buffer (rdi=ptr, rsi=len) -> rax != 0
@@ -622,10 +618,7 @@ asff_lbl_slot:
 
 # Grow at 75% occupancy and rehash the live entries with their edge flags.
 asff_lbl_grow:
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push r12, r13, r14, r15
     movq  saf_lbl_base(%rip), %r12
     movq  saf_lbl_mask(%rip), %r13
     incq  %r13
@@ -662,10 +655,7 @@ asff_lbl_grow:
 .Llbl_alloc_failed:
     movq  $1, saf_lbl_overflow(%rip)
 .Llbl_grow_done:
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
+    gas_pop r15, r14, r13, r12
     ret
 
 # Insert a local label (rdi=ptr, rsi=len).
@@ -977,8 +967,7 @@ asff_is_rdx_reg:
 # Helper: check if operand %rdi mentions %rcx/%ecx/%cx/%cl/%ch (bit 0) or %r11* (bit 1)
 # Works for both direct registers AND memory operands like (%rcx,%r11,8)!
 asff_rcx_r11_mask:
-    pushq %r12
-    pushq %rbx
+    gas_push r12, rbx
     movq  %rdi, %r12
     xorl  %ebx, %ebx
 
@@ -1017,8 +1006,7 @@ asff_rcx_r11_mask:
     orl   $2, %ebx
 3:
     movl  %ebx, %eax
-    popq  %rbx
-    popq  %r12
+    gas_pop rbx, r12
     ret
 
 # Exact byte-register replacements after a syscall. Wider reads remain tainted.
@@ -1502,13 +1490,11 @@ asff_cpuid_save:
     leaq  saf_cpuid_scratch(%rip), %r8
     movl  $6, %ecx
 .Lcpuid_scratch:
-    pushq %rcx
-    pushq %r8
+    gas_push rcx, r8
     leaq  saf_op2(%rip), %rdi
     movq  %r8, %rsi
     call  asff_scan_streq
-    popq  %r8
-    popq  %rcx
+    gas_pop r8, rcx
     testl %eax, %eax
     jnz   .Lcpuid_save_hit
     addq  $5, %r8
@@ -1549,12 +1535,7 @@ asff_cpuid_restore:
 # ============================================================================
 .globl asff_safety_check_file
 asff_safety_check_file:
-    pushq %rbp
-    pushq %rbx
-    pushq %r12
-    pushq %r13
-    pushq %r14
-    pushq %r15
+    gas_push rbp, rbx, r12, r13, r14, r15
     subq  $24, %rsp
     movq  %rdi, saf_path(%rip)
     movq  %rsi, 0(%rsp)       # buf start
@@ -2136,6 +2117,25 @@ asff_safety_check_file:
 
     movq  $1, saf_func_has_insn(%rip)
 
+    cmpl  $0x5f736167, saf_mnem(%rip)  # "gas_"
+    jne   .Lp2_plain_insn
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_gas_push
+    jz    .Lp2_try_gas_pop
+    leaq  saf_line_buf+8(%rip), %rdi
+    leaq  asff_saf_push(%rip), %rsi
+    jmp   .Lp2_stack_list
+.Lp2_try_gas_pop:
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_gas_pop
+    jz    .Lp2_plain_insn
+    leaq  saf_line_buf+7(%rip), %rdi
+    leaq  asff_saf_pop(%rip), %rsi
+.Lp2_stack_list:
+    call  asff_saf_stack_list
+    jmp   .Lp2_next_stmt
+
+.Lp2_plain_insn:
     # Lookahead must start at the very next statement.
     xorl  %eax, %eax
     movq  saf_rest_ptr(%rip), %rcx
@@ -2380,13 +2380,7 @@ asff_safety_check_file:
     andq  saf_sc_taint(%rip), %rax
     jz    54f
 535:
-    # Clear reported taint bit(s) so we don't spam
-    notq  %rax
-    andq  %rax, saf_sc_taint(%rip)
-    testl %r12d, %r12d
-    jnz   54f
-    leaq  msg_s004(%rip), %rdi
-    call  asff_saf_err
+    call  asff_saf_report_sc_read
 
 54:
     # ---- Specific instruction handlers ----
@@ -2484,26 +2478,7 @@ asff_safety_check_file:
     scan_test s_push
     jz    65f
 641:
-    movq  $0, saf_last_term(%rip)
-    subq  $8, saf_sp_delta(%rip)
-    call  asff_mem_on_push
-    leaq  saf_op1(%rip), %rdi
-    call  asff_callee_bit
-    testl %eax, %eax
-    jz    .Lp2_next_stmt
-    movl  %eax, %ecx
-    testq %rcx, saf_saved_mask(%rip)
-    jnz   .Lp2_next_stmt
-    orq   %rcx, saf_saved_mask(%rip)
-    movq  saf_push_depth(%rip), %rdx
-    cmpq  $16, %rdx
-    jge   .Lp2_next_stmt
-    leaq  saf_push_stack(%rip), %rdi
-    movq  saf_sp_delta(%rip), %rax
-    shlq  $8, %rax
-    orq   %rcx, %rax
-    movq  %rax, (%rdi,%rdx,8)
-    incq  saf_push_depth(%rip)
+    call  asff_saf_push
     jmp   .Lp2_next_stmt
 
 65:
@@ -2515,68 +2490,7 @@ asff_safety_check_file:
     scan_test s_pop
     jz    66f
 651:
-    movq  $0, saf_last_term(%rip)
-    addq  $8, saf_sp_delta(%rip)
-    call  asff_mem_on_pop
-    # Clear syscall taint / mark rax/rdx if popped into them
-    leaq  saf_op1(%rip), %rdi
-    call  asff_rcx_r11_mask
-    notq  %rax
-    andq  %rax, saf_sc_taint(%rip)
-    leaq  saf_op1(%rip), %rdi
-    call  asff_is_rax_reg
-    testl %eax, %eax
-    jz    6511f
-    movq  $1, saf_rax_ready(%rip)
-6511:
-    leaq  saf_op1(%rip), %rdi
-    call  asff_is_rdx_reg
-    testl %eax, %eax
-    jz    6512f
-    movq  $1, saf_rdx_ready(%rip)
-6512:
-    leaq  saf_op1(%rip), %rdi
-    call  asff_callee_bit
-    movl  %eax, %ecx
-    movq  saf_push_depth(%rip), %rdx
-    testq %rdx, %rdx
-    jz    .Lpop_unsaved_slot
-    leaq  saf_push_stack(%rip), %rdi
-    movq  -8(%rdi,%rdx,8), %rax
-    movq  %rax, %rdi
-    sarq  $8, %rdi
-    addq  $8, %rdi
-    cmpq  saf_sp_delta(%rip), %rdi
-    jne   .Lpop_unsaved_slot
-    # The popped slot contains an incoming callee-saved value.
-    andl  $255, %eax
-    decq  saf_push_depth(%rip)
-    movl  %eax, %edx
-    notq  %rdx
-    andq  %rdx, saf_saved_mask(%rip)
-    cmpl  %eax, %ecx
-    je    .Lp2_next_stmt
-    leaq  msg_s002_order(%rip), %rdi
-    jmp   .Lpop_report
-.Lpop_unsaved_slot:
-    # An ordinary push/pop pair may use a register saved in another slot.
-    testl %ecx, %ecx
-    jz    .Lp2_next_stmt
-    testq %rcx, saf_saved_mask(%rip)
-    jnz   .Lp2_next_stmt
-    leaq  msg_s002_clob(%rip), %rdi
-.Lpop_report:
-    cmpq  $0, saf_in_func(%rip)
-    je    .Lp2_next_stmt
-    cmpq  $0, saf_is_start(%rip)
-    jne   .Lp2_next_stmt
-    cmpq  $0, asff_saf_stack_unknown(%rip)
-    jne   .Lp2_next_stmt
-    cmpq  $0, asff_mem_dyn_rsp(%rip)
-    jne   .Lp2_next_stmt
-    testl %r12d, %r12d
-    jnz   .Lp2_next_stmt
-    call  asff_saf_err
+    call  asff_saf_pop
     jmp   .Lp2_next_stmt
 
 66:
@@ -2874,10 +2788,157 @@ asff_safety_check_file:
     syscall
 .Lp2_free_done:
     addq  $24, %rsp
-    popq  %r15
-    popq  %r14
-    popq  %r13
-    popq  %r12
-    popq  %rbx
-    popq  %rbp
+    gas_pop r15, r14, r13, r12, rbx, rbp
+    ret
+
+# Report and clear the tainted registers read by an instruction (%rax).
+asff_saf_report_sc_read:
+    notq  %rax
+    andq  %rax, saf_sc_taint(%rip)
+    testl %r12d, %r12d
+    jnz   .Lsc_report_done
+    leaq  msg_s004(%rip), %rdi
+    jmp   asff_saf_err
+.Lsc_report_done:
+    ret
+
+# Apply one pushq, with its register in saf_op1.
+asff_saf_push:
+    subq  $8, %rsp
+    cmpq  $0, saf_sc_taint(%rip)
+    je    .Lstack_push_apply
+    leaq  saf_op1(%rip), %rdi
+    call  asff_sc_read_mask
+    andq  saf_sc_taint(%rip), %rax
+    jz    .Lstack_push_apply
+    call  asff_saf_report_sc_read
+.Lstack_push_apply:
+    movq  $0, saf_last_term(%rip)
+    subq  $8, saf_sp_delta(%rip)
+    call  asff_mem_on_push
+    leaq  saf_op1(%rip), %rdi
+    call  asff_callee_bit
+    testl %eax, %eax
+    jz    .Lstack_push_done
+    movl  %eax, %ecx
+    testq %rcx, saf_saved_mask(%rip)
+    jnz   .Lstack_push_done
+    orq   %rcx, saf_saved_mask(%rip)
+    movq  saf_push_depth(%rip), %rdx
+    cmpq  $16, %rdx
+    jge   .Lstack_push_done
+    leaq  saf_push_stack(%rip), %rdi
+    movq  saf_sp_delta(%rip), %rax
+    shlq  $8, %rax
+    orq   %rcx, %rax
+    movq  %rax, (%rdi,%rdx,8)
+    incq  saf_push_depth(%rip)
+.Lstack_push_done:
+    addq  $8, %rsp
+    ret
+
+# Apply one popq, with its register in saf_op1.
+asff_saf_pop:
+    subq  $8, %rsp
+    movq  $0, saf_last_term(%rip)
+    addq  $8, saf_sp_delta(%rip)
+    call  asff_mem_on_pop
+    # Clear syscall taint / mark rax/rdx if popped into them
+    leaq  saf_op1(%rip), %rdi
+    call  asff_rcx_r11_mask
+    notq  %rax
+    andq  %rax, saf_sc_taint(%rip)
+    leaq  saf_op1(%rip), %rdi
+    call  asff_is_rax_reg
+    testl %eax, %eax
+    jz    6511f
+    movq  $1, saf_rax_ready(%rip)
+6511:
+    leaq  saf_op1(%rip), %rdi
+    call  asff_is_rdx_reg
+    testl %eax, %eax
+    jz    6512f
+    movq  $1, saf_rdx_ready(%rip)
+6512:
+    leaq  saf_op1(%rip), %rdi
+    call  asff_callee_bit
+    movl  %eax, %ecx
+    movq  saf_push_depth(%rip), %rdx
+    testq %rdx, %rdx
+    jz    .Lpop_unsaved_slot
+    leaq  saf_push_stack(%rip), %rdi
+    movq  -8(%rdi,%rdx,8), %rax
+    movq  %rax, %rdi
+    sarq  $8, %rdi
+    addq  $8, %rdi
+    cmpq  saf_sp_delta(%rip), %rdi
+    jne   .Lpop_unsaved_slot
+    # The popped slot contains an incoming callee-saved value.
+    andl  $255, %eax
+    decq  saf_push_depth(%rip)
+    movl  %eax, %edx
+    notq  %rdx
+    andq  %rdx, saf_saved_mask(%rip)
+    cmpl  %eax, %ecx
+    je    .Lstack_pop_done
+    leaq  msg_s002_order(%rip), %rdi
+    jmp   .Lpop_report
+.Lpop_unsaved_slot:
+    # An ordinary push/pop pair may use a register saved in another slot.
+    testl %ecx, %ecx
+    jz    .Lstack_pop_done
+    testq %rcx, saf_saved_mask(%rip)
+    jnz   .Lstack_pop_done
+    leaq  msg_s002_clob(%rip), %rdi
+.Lpop_report:
+    cmpq  $0, saf_in_func(%rip)
+    je    .Lstack_pop_done
+    cmpq  $0, saf_is_start(%rip)
+    jne   .Lstack_pop_done
+    cmpq  $0, asff_saf_stack_unknown(%rip)
+    jne   .Lstack_pop_done
+    cmpq  $0, asff_mem_dyn_rsp(%rip)
+    jne   .Lstack_pop_done
+    testl %r12d, %r12d
+    jnz   .Lstack_pop_done
+    call  asff_saf_err
+.Lstack_pop_done:
+    addq  $8, %rsp
+    ret
+
+# Apply the stack macros in argument order. GNU as checks that each operand
+# is a valid register. Keep the same source line for every diagnostic.
+asff_saf_stack_list:
+    gas_push r13, r14, r15
+    movq  %rdi, %r13
+    movq  %rsi, %r14
+    leaq  saf_op1(%rip), %r15
+.Lstack_arg:
+    movzbl (%r13), %eax
+    testb %al, %al
+    jz    .Lstack_list_done
+    gas_je_any b, %al, .Lstack_sep, $' ', $'\t', $',', $'"'
+    movb  $'%', (%r15)
+    movl  $1, %ecx
+.Lstack_reg:
+    movzbl (%r13), %eax
+    testb %al, %al
+    jz    .Lstack_reg_done
+    gas_je_any b, %al, .Lstack_reg_done, $' ', $'\t', $',', $'"'
+    cmpq  $191, %rcx
+    jae   .Lstack_reg_advance
+    movb  %al, (%r15,%rcx)
+    incq  %rcx
+.Lstack_reg_advance:
+    incq  %r13
+    jmp   .Lstack_reg
+.Lstack_reg_done:
+    movb  $0, (%r15,%rcx)
+    call  *%r14
+    jmp   .Lstack_arg
+.Lstack_sep:
+    incq  %r13
+    jmp   .Lstack_arg
+.Lstack_list_done:
+    gas_pop r15, r14, r13
     ret

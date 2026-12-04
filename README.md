@@ -36,6 +36,7 @@ asff rule                           # List all 39 built-in safety, perf & lint r
 ```
 
 `asff check` summarizes errors and warnings separately. Both make the command exit with status 1. The stack analysis is conservative when a branch target or stack state cannot be resolved.
+It models the `gas_push` and `gas_pop` macros from `gas-macros/stack.inc` in register order.
 
 For a repeated scan of a known file list, with Python 3.11 or later run `python3 tools/asff-incremental.py file.s another.s`.
 The driver caches each file's static diagnostics and exit status. Content, analyzer binary, working
