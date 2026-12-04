@@ -282,6 +282,34 @@ expect_clean "test-cstr-positional-and-keyword" "$TMP/test-cstr.s"
 sed 's/callee=\.Lcallee/callee=.Lmissing/' "$TMP/test-cstr.s" > "$TMP/test-cstr-missing.s"
 expect_rule "test-cstr-missing-local-target" "S010" "$TMP/test-cstr-missing.s" --no-asm
 
+cat > "$TMP/branch-str-any.s" <<'EOF'
+.text
+.globl asff_branch_str_any
+asff_branch_str_any:
+    pushq %r12
+    pushq %r13
+    pushq %rdi
+    branch_str_any (%rsp), .Lmatched, first, second
+    popq %rdi
+    popq %r13
+    popq %r12
+    ret
+.Lmatched:
+    popq %rdi
+    popq %r13
+    popq %r12
+    ret
+EOF
+expect_clean "branch-str-any-balanced" "$TMP/branch-str-any.s" --no-asm
+sed '/^\.Lmatched:$/ {n; d;}' "$TMP/branch-str-any.s" > "$TMP/branch-str-any-leak.s"
+expect_rule "branch-str-any-taken-path-stack-leak" "S001" "$TMP/branch-str-any-leak.s" --no-asm
+sed 's/\.Lmatched, first/\.Lmissing, first/' "$TMP/branch-str-any.s" > "$TMP/branch-str-any-missing.s"
+expect_rule "branch-str-any-missing-target" "S010" "$TMP/branch-str-any-missing.s" --no-asm
+sed -e '/branch_str_any (%rsp)/i\    movq $39, %rax\n    syscall' \
+    -e 's/branch_str_any (%rsp)/branch_str_any %rcx/' \
+    "$TMP/branch-str-any.s" > "$TMP/branch-str-any-taint.s"
+expect_rule "branch-str-any-tainted-input" "S004" "$TMP/branch-str-any-taint.s" --no-asm
+
 cat > "$TMP/comdat.s" <<'EOF'
 .include "gas-macros/elf.inc"
 .data

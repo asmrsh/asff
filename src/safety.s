@@ -66,7 +66,7 @@ s_start:    .asciz "_start"
 s_\name: .asciz "\name"
 .endr
 s_gas_clear_qwords: .asciz "gas_clear_qwords"
-.irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat
+.irp name, gas_save_args, gas_call_addr, gas_test_cstr, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
 s_\name: .asciz "\name"
 .endr
 .equ GAS_ARG_COUNT, 6
@@ -75,6 +75,7 @@ gas_arg_names: .ascii "first\0\0\0second\0\0third\0\0\0fourth\0\0fifth\0\0\0sixt
 gas_arg_sources: .ascii "%rdi%rsi%rdx%rcx%r8\0%r9\0"
 gas_branch_names: .ascii "width\0\0\0value\0\0\0space\0\0\0other\0\0\0"
 gas_call_names: .ascii "address\0callee\0\0"
+str_branch_names: .ascii "input\0\0\0target\0\0aliases\0"
 s_rip_address: .asciz "(%rip)"
 s_gas_test: .asciz "gas_test_"
 gas_test_names: .ascii "width\0\0\0value\0\0\0target\0\0"
@@ -155,6 +156,7 @@ saf_macro_args: .space GAS_ARG_COUNT*GAS_ARG_SLOT
 saf_branch_step: .space 8
 saf_follow_mnem: .space 8
 saf_follow_operand: .space 8
+saf_str_branch: .space 8
 .globl asff_saf_next_line
 asff_saf_next_line: .space 8   # End of current line, zero if another statement follows
 .globl asff_saf_file_end
@@ -1517,6 +1519,8 @@ asff_safety_check_file:
 
 .Lp1_chk_local_lbl:
     call  asff_mark_eh_edge
+    cmpl  $0x6e617262, saf_line_buf(%rip)    # bran
+    je    .Lp1_str_branch
     cmpl  $0x5f736167, saf_line_buf(%rip)     # gas_
     je    .Lp1_try_space_tab
     cmpl  $0x6e616373, saf_line_buf(%rip)     # scan
@@ -1537,6 +1541,20 @@ asff_safety_check_file:
     jne   .Lp1_label_definition
 .Lp1_mark_edge:
     call  asff_mark_backward_edge
+    jmp   .Lp1_next
+.Lp1_str_branch:
+    leaq  saf_line_buf(%rip), %rdi
+    scan_prefix s_branch_str_any
+    jz    .Lp1_next
+    movzbl saf_line_buf+14(%rip), %eax
+    gas_je_space_tab l, %eax, .Lp1_str_args
+    jmp   .Lp1_next
+.Lp1_str_args:
+    call  asff_saf_read_str_branch
+    testl %eax, %eax
+    jz    .Lp1_next
+    leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rdi
+    call  asff_mark_known_label
     jmp   .Lp1_next
 .Lp1_test_branch:
     leaq  saf_macro_args+2*GAS_ARG_SLOT(%rip), %rdi
@@ -1589,7 +1607,7 @@ asff_safety_check_file:
     clear_qwords saf_sp_delta, saf_saved_mask, saf_clob_warned, saf_push_depth, asff_saf_stack_unknown
     clear_qwords saf_cfi_active, saf_probe_cfi, saf_bsnap_cnt, saf_sc_taint, saf_sc_defined
     clear_qwords saf_rdx_ready, saf_rax_ready
-    clear_qwords saf_clear_cursor, saf_args_pending, saf_branch_step, saf_follow_mnem
+    clear_qwords saf_clear_cursor, saf_args_pending, saf_branch_step, saf_follow_mnem, saf_str_branch
 
     movq  0(%rsp), %r14
     movq  8(%rsp), %r15
@@ -1625,6 +1643,8 @@ asff_safety_check_file:
 .Lp2_next_stmt:
     cmpq  $0, saf_follow_mnem(%rip)
     jne   .Lp2_follow_insn
+    cmpq  $0, saf_str_branch(%rip)
+    jne   .Lp2_str_branch_jump
     cmpq  $0, saf_branch_step(%rip)
     jne   .Lp2_space_tab_next
     cmpq  $0, saf_clear_cursor(%rip)
@@ -2052,6 +2072,8 @@ asff_safety_check_file:
 
     cmpl  $0x6e616373, saf_mnem(%rip)    # scan
     je    .Lp2_try_space_tab
+    cmpl  $0x6e617262, saf_mnem(%rip)    # bran
+    je    .Lp2_try_str_branch
     cmpl  $0x5f736167, saf_mnem(%rip)  # "gas_"
     jne   .Lp2_plain_insn
     leaq  saf_mnem(%rip), %rdi
@@ -2105,6 +2127,36 @@ asff_safety_check_file:
 .Lp2_macro_movq:
     movl  $0x71766f6d, saf_mnem(%rip)    # movq
     movb  $0, saf_mnem+4(%rip)
+    jmp   .Lp2_plain_insn
+
+.Lp2_try_str_branch:
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_branch_str_any
+    jz    .Lp2_plain_insn
+    call  asff_saf_read_str_branch
+    testl %eax, %eax
+    jz    .Lp2_next_stmt
+
+    # The aliases use static addresses. Check the input read, predicate call
+    # and shared taken edge once, regardless of the number of aliases.
+    leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rax
+    movq  %rax, saf_str_branch(%rip)
+    movq  $0x6c6c6163, saf_follow_mnem(%rip)  # call
+    leaq  s_mem_streq(%rip), %rax
+    movq  %rax, saf_follow_operand(%rip)
+    leaq  saf_op1(%rip), %rdi
+    leaq  saf_macro_args(%rip), %rsi
+    call  mem_strcpy
+    movq  $0x69647225, saf_op2(%rip)        # %rdi
+    jmp   .Lp2_macro_movq
+
+.Lp2_str_branch_jump:
+    movq  saf_str_branch(%rip), %rsi
+    clear_qwords saf_str_branch
+    movl  $0x007a6e6a, saf_mnem(%rip)       # jnz
+    movb  $0, saf_op2(%rip)
+    leaq  saf_op1(%rip), %rdi
+    call  mem_strcpy
     jmp   .Lp2_plain_insn
 
 .Lp2_try_call_addr:
@@ -2223,6 +2275,7 @@ asff_safety_check_file:
     orq   saf_args_pending(%rip), %rdx
     orq   saf_branch_step(%rip), %rdx
     orq   saf_follow_mnem(%rip), %rdx
+    orq   saf_str_branch(%rip), %rdx
     je    .Lp2_set_lookahead
     xorl  %eax, %eax
 .Lp2_set_lookahead:
@@ -3138,6 +3191,20 @@ asff_saf_read_space_tab:
     movq  saf_args_pending(%rip), %rax
     clear_qwords saf_args_pending
     cmpq  $15, %rax
+    sete  %al
+    movzbl %al, %eax
+    addq  $8, %rsp
+    ret
+
+asff_saf_read_str_branch:
+    subq  $8, %rsp
+    leaq  saf_line_buf+14(%rip), %rsi
+    leaq  str_branch_names(%rip), %rdi
+    movl  $3, %edx
+    call  asff_saf_read_macro_args
+    movq  saf_args_pending(%rip), %rax
+    clear_qwords saf_args_pending
+    cmpq  $7, %rax
     sete  %al
     movzbl %al, %eax
     addq  $8, %rsp
