@@ -42,6 +42,29 @@
     .endr
 .endm
 
+# Match a standalone section directive, then reload the line for the next check.
+.macro mem_section_prefix name, id
+    scan_prefix md_\name
+    jz    1f
+    movq  $\id, mem_p1_sec(%rip)
+    movq  $-1, mem_p1_cur(%rip)
+    jmp   .Lmp1_done
+1:
+    movq  %r12, %rdi
+.endm
+
+# Match a section name within a .section directive.
+.macro mem_section_contains name, id
+    movq  %r12, %rdi
+    leaq  md_\name(%rip), %rsi
+    call  asff_contains
+    testl %eax, %eax
+    jz    1f
+    movq  $\id, mem_p1_sec(%rip)
+    jmp   .Lmp1_done
+1:
+.endm
+
 .section .rodata
 msg_m001: .asciz ": \033[31mM001\033[0m dangling stack pointer returned in `%rax` (use-after-return)\n"
 msg_m002_rz: .asciz ": \033[31mM002\033[0m stack access outside the 128-byte red zone or reload of a slot clobbered by a call\n"
@@ -2012,69 +2035,17 @@ asff_mem_pass1_line:
     movq  %rdi, %r12
 
     # 1) Section switches
-    scan_prefix md_rodata
-    jz    10f
-    movq  $1, mem_p1_sec(%rip)
-    movq  $-1, mem_p1_cur(%rip)
-    jmp   .Lmp1_done
-10:
-    movq  %r12, %rdi
-    scan_prefix md_text
-    jz    11f
-    movq  $0, mem_p1_sec(%rip)
-    movq  $-1, mem_p1_cur(%rip)
-    jmp   .Lmp1_done
-11:
-    movq  %r12, %rdi
-    scan_prefix md_data
-    jz    12f
-    movq  $2, mem_p1_sec(%rip)
-    movq  $-1, mem_p1_cur(%rip)
-    jmp   .Lmp1_done
-12:
-    movq  %r12, %rdi
-    scan_prefix md_bss
-    jz    13f
-    movq  $3, mem_p1_sec(%rip)
-    movq  $-1, mem_p1_cur(%rip)
-    jmp   .Lmp1_done
-13:
-    movq  %r12, %rdi
+    mem_section_prefix rodata, 1
+    mem_section_prefix text, 0
+    mem_section_prefix data, 2
+    mem_section_prefix bss, 3
     scan_prefix md_section
     jz    20f
     movq  $-1, mem_p1_cur(%rip)
-    movq  %r12, %rdi
-    leaq  md_rodata(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
-    jz    131f
-    movq  $1, mem_p1_sec(%rip)
-    jmp   .Lmp1_done
-131:
-    movq  %r12, %rdi
-    leaq  md_bss(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
-    jz    132f
-    movq  $3, mem_p1_sec(%rip)
-    jmp   .Lmp1_done
-132:
-    movq  %r12, %rdi
-    leaq  md_data(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
-    jz    133f
-    movq  $2, mem_p1_sec(%rip)
-    jmp   .Lmp1_done
-133:
-    movq  %r12, %rdi
-    leaq  md_text(%rip), %rsi
-    call  asff_contains
-    testl %eax, %eax
-    jz    134f
-    movq  $0, mem_p1_sec(%rip)
-    jmp   .Lmp1_done
-134:
+    mem_section_contains rodata, 1
+    mem_section_contains bss, 3
+    mem_section_contains data, 2
+    mem_section_contains text, 0
     movq  $4, mem_p1_sec(%rip)
     jmp   .Lmp1_done
 

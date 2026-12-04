@@ -27,6 +27,14 @@
     leaq  \mnemonic(%rip), %rbx
 .endm
 
+# Append named strings to the fix buffer in order.
+.macro fx_emit_literals names:vararg
+    .irp name, \names
+        leaq  fx_\name(%rip), %rdi
+        call  fx_emit_str
+    .endr
+.endm
+
 .section .rodata
 fx_noqa1:     .asciz "asff: allow"
 fx_noqa2:     .asciz "noqa"
@@ -128,8 +136,7 @@ fx_emit_cmt_nl:
     movq  fx_cmt_ptr(%rip), %rdi
     testq %rdi, %rdi
     jz    1f
-    leaq  fx_two_sp(%rip), %rdi
-    call  fx_emit_str
+    fx_emit_literals two_sp
     movq  fx_cmt_ptr(%rip), %rdi
     call  fx_emit_str
 1:
@@ -425,18 +432,7 @@ asff_fix_file_with_capacity:
 
     movq  0(%rsp), %rdi
     call  fx_make_guard
-    leaq  fx_ifndef_sp(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_guard_buf(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_nl(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_equ_sp(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_guard_buf(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_equ_one(%rip), %rdi
-    call  fx_emit_str
+    fx_emit_literals ifndef_sp, guard_buf, nl, equ_sp, guard_buf, equ_one
     movq  $1, fx_wrap_inc(%rip)
     incq  fx_cnt(%rip)
 
@@ -683,12 +679,10 @@ asff_fix_file_with_capacity:
     leaq  fx_line_buf(%rip), %rdi
     movq  fx_indent_len(%rip), %rsi
     call  fx_emit_bytes
-    leaq  fx_xorl_sp(%rip), %rdi
-    call  fx_emit_str
+    fx_emit_literals xorl_sp
     movq  %rbx, %rdi
     call  fx_emit_str
-    leaq  fx_comma_sp(%rip), %rdi
-    call  fx_emit_str
+    fx_emit_literals comma_sp
     movq  %rbx, %rdi
     call  fx_emit_str
     call  fx_emit_cmt_nl
@@ -734,12 +728,7 @@ asff_fix_file_with_capacity:
     call  fx_emit_bytes
     movq  %rbx, %rdi
     call  fx_emit_str
-    leaq  fx_op2(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_comma_sp(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_op2(%rip), %rdi
-    call  fx_emit_str
+    fx_emit_literals op2, comma_sp, op2
     call  fx_emit_cmt_nl
     incq  fx_cnt(%rip)
     jmp   .Lfx_next
@@ -813,12 +802,7 @@ asff_fix_file_with_capacity:
     movq  %rbp, %rdi
     leaq  fx_num_buf(%rip), %rsi
     call  mem_u64_to_dec
-    leaq  fx_num_buf(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_comma_sp(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_op2(%rip), %rdi
-    call  fx_emit_str
+    fx_emit_literals num_buf, comma_sp, op2
     call  fx_emit_cmt_nl
     incq  fx_cnt(%rip)
     jmp   .Lfx_next
@@ -843,14 +827,7 @@ asff_fix_file_with_capacity:
     leaq  fx_line_buf(%rip), %rdi
     movq  fx_indent_len(%rip), %rsi
     call  fx_emit_bytes
-    leaq  fx_movq_sp(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_base_buf(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_comma_sp(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_op2(%rip), %rdi
-    call  fx_emit_str
+    fx_emit_literals movq_sp, base_buf, comma_sp, op2
     call  fx_emit_cmt_nl
     incq  fx_cnt(%rip)
     jmp   .Lfx_next
@@ -875,15 +852,11 @@ asff_fix_file_with_capacity:
     movq  40(%rsp), %rsi
     subq  %r14, %rsi
     call  fx_emit_bytes
-    leaq  fx_nl(%rip), %rdi
-    call  fx_emit_str
+    fx_emit_literals nl
     jmp   .Lfx_next
 
 .Lfx_emit_orig:
-    leaq  fx_line_buf(%rip), %rdi
-    call  fx_emit_str
-    leaq  fx_nl(%rip), %rdi
-    call  fx_emit_str
+    fx_emit_literals line_buf, nl
 
 .Lfx_next:
     movq  %r13, %r14
@@ -895,8 +868,7 @@ asff_fix_file_with_capacity:
 .Lfx_eof:
     cmpq  $0, fx_wrap_inc(%rip)
     je    1f
-    leaq  fx_endif_nl(%rip), %rdi
-    call  fx_emit_str
+    fx_emit_literals endif_nl
 1:
     cmpq  $0, fx_overflow(%rip)
     jne   2f
