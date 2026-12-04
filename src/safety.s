@@ -66,7 +66,7 @@ s_start:    .asciz "_start"
 s_\name: .asciz "\name"
 .endr
 s_gas_clear_qwords: .asciz "gas_clear_qwords"
-.irp name, gas_save_args, gas_call_addr, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat
+.irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat
 s_\name: .asciz "\name"
 .endr
 .equ GAS_ARG_COUNT, 6
@@ -2109,7 +2109,11 @@ asff_safety_check_file:
 .Lp2_try_call_addr:
     leaq  saf_mnem(%rip), %rdi
     scan_test s_gas_call_addr
+    jnz   .Lp2_read_call_addr
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_gas_test_cstr
     jz    .Lp2_try_space_tab
+.Lp2_read_call_addr:
     leaq  saf_line_buf+13(%rip), %rsi
     leaq  gas_call_names(%rip), %rdi
     movl  $2, %edx
@@ -2132,8 +2136,13 @@ asff_safety_check_file:
     movq  %rax, %rdi
     leaq  s_rip_address(%rip), %rsi
     call  mem_strcpy
-    movq  $0x7161656c, saf_mnem(%rip)       # leaq
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_gas_test_cstr
     movq  $0x69647225, saf_op2(%rip)        # %rdi
+    jz    .Lp2_call_addr_load
+    movq  $0x69737225, saf_op2(%rip)        # %rsi
+.Lp2_call_addr_load:
+    movq  $0x7161656c, saf_mnem(%rip)       # leaq
     jmp   .Lp2_plain_insn
 
 .Lp2_try_space_tab:

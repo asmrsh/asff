@@ -275,6 +275,13 @@ sed -e '/gas_call_addr message/i\    std' -e '/gas_call_addr message/a\    cld' 
     "$TMP/address-call.s" > "$TMP/address-call-df.s"
 expect_rule "address-call-checks-direction-flag" "M008" "$TMP/address-call-df.s"
 
+sed -e 's/gas_call_addr/gas_test_cstr/g' -e 's/(%rip), %rdi/(%rip), %rsi/' \
+    -e '/^    call \\callee/a\    testl %eax, %eax' \
+    "$TMP/address-call.s" > "$TMP/test-cstr.s"
+expect_clean "test-cstr-positional-and-keyword" "$TMP/test-cstr.s"
+sed 's/callee=\.Lcallee/callee=.Lmissing/' "$TMP/test-cstr.s" > "$TMP/test-cstr-missing.s"
+expect_rule "test-cstr-missing-local-target" "S010" "$TMP/test-cstr-missing.s" --no-asm
+
 cat > "$TMP/comdat.s" <<'EOF'
 .include "gas-macros/elf.inc"
 .data
