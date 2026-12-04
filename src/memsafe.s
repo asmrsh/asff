@@ -389,7 +389,7 @@ asff_mem_parse_op:
     clear_qwords mem_op_valid, mem_op_has_disp, mem_op_disp
     movq  $-1, mem_op_base(%rip)
     movq  $-1, mem_op_idx(%rip)
-    movq  $0, mem_op_is_rip(%rip)
+    clear_qwords mem_op_is_rip
     movb  $0, mem_op_sym(%rip)
 
     # Skip leading '*' for indirect jmp/call operands
@@ -883,7 +883,7 @@ asff_mem_check_reg_ptr:
     # M006: unchecked syscall return pointer
     testq %rbx, mem_unchecked_mask(%rip)
     jz    3f
-    movq  $0, mem_unchecked_mask(%rip)
+    clear_qwords mem_unchecked_mask
     testl %r13d, %r13d
     jnz   3f
     leaq  msg_m006(%rip), %rdi
@@ -1011,7 +1011,7 @@ asff_mem_check_deref:
     # 4) M006: Unchecked syscall return pointer dereference
     testq %rdx, mem_unchecked_mask(%rip)
     jz    40f
-    movq  $0, mem_unchecked_mask(%rip)
+    clear_qwords mem_unchecked_mask
     testl %r12d, %r12d
     jnz   40f
     gas_push rcx, rdx
@@ -1893,7 +1893,7 @@ asff_mem_stack_ptr_store:
     btsq  %rbx, mem_stack_ptr_slots(%rip)
     jmp   .Lspstore_done
 .Lspstore_clear:
-    movq  $0, mem_stack_ptr_slots(%rip)
+    clear_qwords mem_stack_ptr_slots
 .Lspstore_done:
     popq  %rbx
     ret
@@ -2013,8 +2013,7 @@ asff_mem_reset_file:
     xorl  %eax, %eax
     movl  $MEM_COPY_WINDOW, %ecx
     rep stosq
-    movq  $0, mem_sym_cnt(%rip)
-    movq  $0, mem_p1_sec(%rip)
+    clear_qwords mem_sym_cnt, mem_p1_sec
     movq  $-1, mem_p1_cur(%rip)
     jmp   asff_mem_reset_func
 
@@ -2336,9 +2335,9 @@ asff_mem_reset_func:
     clear_qwords mem_ro_ptr_mask, mem_null_mask, mem_freed_mask, mem_unchecked_mask, mem_ptr_mask
     clear_qwords mem_narrow_mask
     movq  $-1, mem_slot_init(%rip)
-    movq  $0, mem_df_set(%rip)
+    clear_qwords mem_df_set
     movq  $-1, mem_rdi_alias(%rip)
-    movq  $0, mem_dyn_rsp(%rip)
+    clear_qwords mem_dyn_rsp
     jmp   asff_mem_reset_imm_cap
 
 .globl asff_mem_on_label
@@ -2382,7 +2381,7 @@ asff_mem_on_sub_rsp:
     shrq  $3, %rdi
     cmpq  $64, %rdi
     jl    1f
-    movq  $0, mem_slot_init(%rip)
+    clear_qwords mem_slot_init
     ret
 1:
     movq  %rdi, %rcx
@@ -2418,14 +2417,14 @@ asff_mem_on_add_rsp:
 asff_mem_on_leave:
     clear_qwords mem_stack_ptr_slots, mem_redzone_written, mem_redzone_clobbered
     movq  $-1, mem_slot_init(%rip)
-    movq  $0, mem_dyn_rsp(%rip)
+    clear_qwords mem_dyn_rsp
     movl  $6, %edi
     jmp   asff_mem_clear_reg
 
 # edi = suppress_flag
 .globl asff_mem_on_call
 asff_mem_on_call:
-    movq  $0, mem_stack_ptr_slots(%rip)
+    clear_qwords mem_stack_ptr_slots
     movq  mem_redzone_written(%rip), %rax
     orq   %rax, mem_redzone_clobbered(%rip)
     pushq %r12
@@ -2433,7 +2432,7 @@ asff_mem_on_call:
     # M008: direction flag left set across call
     cmpq  $0, mem_df_set(%rip)
     je    1f
-    movq  $0, mem_df_set(%rip)
+    clear_qwords mem_df_set
     testl %r12d, %r12d
     jnz   1f
     leaq  msg_m008(%rip), %rdi
@@ -2495,7 +2494,7 @@ asff_mem_on_ret:
 # edi = suppress_flag
 .globl asff_mem_on_syscall
 asff_mem_on_syscall:
-    movq  $0, mem_stack_ptr_slots(%rip)
+    clear_qwords mem_stack_ptr_slots
     gas_push rbx, r12
     movl  %edi, %r12d
     movq  mem_reg_imm(%rip), %rbx   # rbx = sysno (%rax imm, or -1)
@@ -2633,7 +2632,7 @@ asff_mem_check_insn:
     leaq  asff_saf_mnem(%rip), %rdi
     scan_test ms_cld
     jz    20f
-    movq  $0, mem_df_set(%rip)
+    clear_qwords mem_df_set
     jmp   .Lmci_done
 
 20:
@@ -2697,7 +2696,7 @@ asff_mem_check_insn:
     leaq  asff_saf_mnem(%rip), %rdi
     scan_prefix ms_rep
     jz    40f
-    movq  $0, mem_stack_ptr_slots(%rip)
+    clear_qwords mem_stack_ptr_slots
     # Determine element size from last char of op1 (b=1, w=2, l=4, q=8)
     leaq  asff_saf_op1(%rip), %rdi
     call  mem_strlen
@@ -3049,7 +3048,7 @@ asff_mem_check_insn:
     mem_reg_mask %rdx, %eax
     testq %rdx, mem_unchecked_mask(%rip)
     jz    52f
-    movq  $0, mem_unchecked_mask(%rip)
+    clear_qwords mem_unchecked_mask
 52:
     leaq  asff_saf_op2(%rip), %rdi
     call  asff_mem_reg_id
@@ -3058,7 +3057,7 @@ asff_mem_check_insn:
     mem_reg_mask %rdx, %eax
     testq %rdx, mem_unchecked_mask(%rip)
     jz    53f
-    movq  $0, mem_unchecked_mask(%rip)
+    clear_qwords mem_unchecked_mask
 53:
     # Check memory reads on op1 and op2
     leaq  asff_saf_op1(%rip), %rdi
@@ -3222,7 +3221,7 @@ asff_mem_check_insn:
     leaq  asff_saf_mnem(%rip), %rdi
     scan_prefix ms_mov
     jz    6401f
-    movq  $0, mem_dyn_rsp(%rip)
+    clear_qwords mem_dyn_rsp
     jmp   640f
 6401:
     # If not immediate add/sub to %rsp, mark dynamic %rsp
@@ -3235,7 +3234,7 @@ asff_mem_check_insn:
     scan_prefix ms_add
     jnz   640f
 6402:
-    movq  $0, mem_stack_ptr_slots(%rip)
+    clear_qwords mem_stack_ptr_slots
     movq  $1, mem_dyn_rsp(%rip)
 640:
 
@@ -3252,7 +3251,7 @@ asff_mem_check_insn:
     mem_reg_mask %rdx, %r13d
     testq %rdx, mem_unchecked_mask(%rip)
     jz    .Lmci_done
-    movq  $0, mem_unchecked_mask(%rip)
+    clear_qwords mem_unchecked_mask
     jmp   .Lmci_done
 
 65:

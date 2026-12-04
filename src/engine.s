@@ -139,7 +139,7 @@ diag_glob_tbl:   .space 2048
 # Load symbol_prefix & kind from asmr.toml if present
 asff_load_config:
     movb  $0, eng_prefix(%rip)
-    movq  $0, eng_is_bin(%rip)
+    clear_qwords eng_is_bin
 
     leaq  fn_toml(%rip), %rdi
     leaq  eng_toml_buf(%rip), %rsi
@@ -224,14 +224,13 @@ asff_print_loc:
 
 # Reset cross-file template summary table (called once per `asff check` run)
 asff_diag_init_run:
-    movq  $0, diag_glob_cnt(%rip)
-    movq  $0, diag_slot_cnt(%rip)
+    clear_qwords diag_glob_cnt, diag_slot_cnt
     ret
 
 # Reset per-file template table: rdi = path
 asff_diag_reset:
     movq  %rdi, diag_path(%rip)
-    movq  $0, diag_slot_cnt(%rip)
+    clear_qwords diag_slot_cnt
     ret
 
 # Record one diagnostic with automatic template grouping & line-range RLE:
@@ -407,7 +406,7 @@ asff_diag_flush:
     jmp   .Ldf_loop
 
 .Ldf_done:
-    movq  $0, diag_slot_cnt(%rip)
+    clear_qwords diag_slot_cnt
     gas_pop r15, r14, r13, r12, rbx
     ret
 
@@ -655,7 +654,7 @@ eng_load_file:
     movq  %rdi, %r12
     leaq  eng_file_buf(%rip), %rax
     movq  %rax, eng_cur_buf(%rip)
-    movq  $0, eng_cur_cap(%rip)
+    clear_qwords eng_cur_cap
     movq  $262144, %r13
 
     # stat(path, &eng_stat_buf) — st_size at offset 48
@@ -696,7 +695,7 @@ eng_free_file:
     testq %rsi, %rsi
     jz    1f
     linux_syscall1 $STD_SYS_MUNMAP, eng_cur_buf(%rip)
-    movq  $0, eng_cur_cap(%rip)
+    clear_qwords eng_cur_cap
 1:
     ret
 
@@ -846,7 +845,7 @@ asff_check_file:
     jc    .Lchk_after_fix
     leaq  eng_out_buf(%rip), %rax
     movq  %rax, eng_out_ptr(%rip)
-    movq  $0, eng_out_cap(%rip)
+    clear_qwords eng_out_cap
     movq  $262144, %r10
     cmpq  %r10, %rdi
     jbe   .Lchk_run_fix
@@ -884,7 +883,7 @@ asff_check_file:
     movq  %rax, eng_cur_buf(%rip)
     movq  eng_out_cap(%rip), %rax
     movq  %rax, eng_cur_cap(%rip)
-    movq  $0, eng_out_cap(%rip)
+    clear_qwords eng_out_cap
     jmp   .Lchk_fix_done
 .Lchk_fix_write_error:
     incq  eng_errors(%rip)
@@ -897,7 +896,7 @@ asff_check_file:
     testq %rsi, %rsi
     jz    .Lchk_fix_done
     linux_syscall1 $STD_SYS_MUNMAP, eng_out_ptr(%rip)
-    movq  $0, eng_out_cap(%rip)
+    clear_qwords eng_out_cap
 .Lchk_fix_done:
     testq %r13, %r13
     jz    .Lchk_done
@@ -1699,8 +1698,7 @@ asff_run_format:
     jz    0f
     movq  $2, eng_mode(%rip)
 0:
-    movq  $0, eng_files(%rip)
-    movq  $0, eng_reformatted(%rip)
+    clear_qwords eng_files, eng_reformatted
     call  asff_parse_common_flags
     call  asff_walk_targets
 

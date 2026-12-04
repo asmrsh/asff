@@ -663,7 +663,7 @@ asff_mark_eh_edge:
     leaq  saf_line_buf(%rip), %rdi
     scan_prefix s_eh_begin
     jz    .Leh_end
-    movq  $0, saf_eh_field(%rip)
+    clear_qwords saf_eh_field
     ret
 .Leh_end:
     leaq  saf_line_buf(%rip), %rdi
@@ -1320,7 +1320,7 @@ asff_restore_label_snap:
     movq  %rdx, asff_mem_slot_init(%rip)
     movq  40(%rax), %rdx
     movq  %rdx, asff_saf_stack_unknown(%rip)
-    movq  $0, asff_mem_dyn_rsp(%rip)
+    clear_qwords asff_mem_dyn_rsp
     movq  176(%rax), %rdx
     movq  %rdx, asff_mem_narrow_mask(%rip)
     leaq  saf_push_stack(%rip), %rdi
@@ -1349,7 +1349,7 @@ asff_restore_label_snap:
 .Llabel_without_edge:
     cmpq  $0, saf_last_term(%rip)
     je    .Llabel_return
-    movq  $0, asff_mem_narrow_mask(%rip)
+    clear_qwords asff_mem_narrow_mask
     # A block placed after a jump can be reached by a later backward edge,
     # an indirect jump or an exception edge. Its entry is unresolved.
     cmpq  $0, saf_cfi_active(%rip)
@@ -1400,7 +1400,7 @@ asff_cpuid_save:
 # Report an unprotected cpuid at its own line.
 asff_cpuid_finish:
     movq  saf_cpuid_line(%rip), %rdi
-    movq  $0, saf_cpuid_line(%rip)
+    clear_qwords saf_cpuid_line
     testq %rdi, %rdi
     jz    .Lcpuid_done
     leaq  msg_s002_clob(%rip), %rsi
@@ -1434,10 +1434,9 @@ asff_safety_check_file:
     movq  %rax, 8(%rsp)       # buf end
     movq  %rcx, 16(%rsp)      # file_type
 
-    movq  $0, saf_label_cnt(%rip)
-    movq  $0, saf_lbl_overflow(%rip)
+    clear_qwords saf_label_cnt, saf_lbl_overflow
     movq  $-1, saf_eh_field(%rip)
-    movq  $0, saf_global_cnt(%rip)
+    clear_qwords saf_global_cnt
     leaq  saf_lbl_ht(%rip), %rdi
     movq  %rdi, saf_lbl_base(%rip)
     movq  $(SAF_LABEL_CAP - 1), saf_lbl_mask(%rip)
@@ -1583,8 +1582,7 @@ asff_safety_check_file:
 
     # ---- PASS 2: Full static safety verification ----
 .Lp2_start:
-    movq  $0, saf_cpuid_reg(%rip)
-    movq  $0, saf_cpuid_line(%rip)
+    clear_qwords saf_cpuid_reg, saf_cpuid_line
     movq  $1, saf_in_text(%rip)
     clear_qwords saf_if_depth, saf_macro_depth, saf_in_func, saf_is_start, saf_func_has_insn
     movq  $1, saf_last_term(%rip)
@@ -1704,7 +1702,7 @@ asff_safety_check_file:
 .Lp2_is_label:
     pushq %rcx
     call  asff_cpuid_finish
-    movq  $0, saf_cpuid_reg(%rip)
+    clear_qwords saf_cpuid_reg
     popq  %rcx
     # Copy label name into saf_tok, and save any trailing instruction after ':'!
     pushq %rcx                # save colon offset
@@ -1789,8 +1787,7 @@ asff_safety_check_file:
     jmp   .Lp2_after_label
 
 .Lp2_local_lbl:
-    movq  $0, saf_sc_taint(%rip)
-    movq  $0, saf_sc_defined(%rip)
+    clear_qwords saf_sc_taint, saf_sc_defined
     call  asff_mem_on_label
     cmpq  $0, saf_in_func(%rip)
     je    .Lp2_after_label
@@ -1802,10 +1799,10 @@ asff_safety_check_file:
     jz    35f
     cmpq  $0, 8(%rcx)
     je    35f
-    movq  $0, asff_mem_narrow_mask(%rip)
+    clear_qwords asff_mem_narrow_mask
     movq  $-1, asff_mem_slot_init(%rip)
 35:
-    movq  $0, saf_last_term(%rip)
+    clear_qwords saf_last_term
 
 .Lp2_after_label:
     # If there was an instruction after `label:` on the same line, check it!
@@ -1840,7 +1837,7 @@ asff_safety_check_file:
     cmpb  $'.', saf_mnem(%rip)
     jne   .Lp2_insn
     call  asff_cpuid_finish
-    movq  $0, saf_cpuid_reg(%rip)
+    clear_qwords saf_cpuid_reg
 
     # .text -> in_text = 1
     leaq  saf_mnem(%rip), %rdi
@@ -1860,8 +1857,7 @@ asff_safety_check_file:
     scan_test s_bss
     jz    42f
 411:
-    movq  $0, saf_in_text(%rip)
-    movq  $0, saf_in_func(%rip)
+    clear_qwords saf_in_text, saf_in_func
     jmp   .Lp2_next_stmt
 42:
     # .section <name>[, "<flags>", ...] -> update in_text & check S007 (W^X)
@@ -1873,7 +1869,7 @@ asff_safety_check_file:
     call  asff_scan_starts_with
 .Lp2_set_section:
     movq  %rax, saf_in_text(%rip)
-    movq  $0, saf_in_func(%rip)
+    clear_qwords saf_in_func
     movq  $1, saf_last_term(%rip)
     clear_qwords asff_saf_stack_unknown, saf_cfi_active, saf_probe_cfi, saf_bsnap_cnt
 421:
@@ -1909,7 +1905,7 @@ asff_safety_check_file:
 .Lp2_comdat_section:
     movl  %eax, %r13d
     call  asff_cpuid_finish
-    movq  $0, saf_cpuid_reg(%rip)
+    clear_qwords saf_cpuid_reg
     xorl  %eax, %eax
     cmpl  $1, %r13d
     sete  %al
@@ -1934,8 +1930,7 @@ asff_safety_check_file:
     leaq  saf_mnem(%rip), %rdi
     scan_test s_cfi_end
     jz    4302f
-    movq  $0, asff_mem_returns_void(%rip)
-    movq  $0, saf_in_func(%rip)
+    clear_qwords asff_mem_returns_void, saf_in_func
     movq  $1, saf_last_term(%rip)
     clear_qwords asff_saf_stack_unknown, saf_cfi_active, saf_probe_cfi, saf_bsnap_cnt
     jmp   .Lp2_next_stmt
@@ -1983,7 +1978,7 @@ asff_safety_check_file:
     subq  %rax, %rdx
     movq  %rdx, saf_sp_delta(%rip)
 .Lp2_probe_reset:
-    movq  $0, saf_probe_cfi(%rip)
+    clear_qwords saf_probe_cfi
     jmp   .Lp2_next_stmt
 .Lp2_after_probe:
     # S012: balance conditional and macro directives.
@@ -2125,7 +2120,7 @@ asff_safety_check_file:
     movl  $2, %edx
     call  asff_saf_read_macro_args
     movq  saf_args_pending(%rip), %rax
-    movq  $0, saf_args_pending(%rip)
+    clear_qwords saf_args_pending
     cmpq  $3, %rax
     jne   .Lp2_next_stmt
 
@@ -2211,7 +2206,7 @@ asff_safety_check_file:
     jmp   .Lp2_plain_insn
 .Lp2_follow_insn:
     movq  saf_follow_mnem(%rip), %rax
-    movq  $0, saf_follow_mnem(%rip)
+    clear_qwords saf_follow_mnem
     movq  %rax, saf_mnem(%rip)
     movb  $0, saf_op2(%rip)
     leaq  saf_op1(%rip), %rdi
@@ -2254,7 +2249,7 @@ asff_safety_check_file:
     jmp   .Lp2_next_stmt
 .Lcpuid_unrestored:
     call  asff_cpuid_finish
-    movq  $0, saf_cpuid_reg(%rip)
+    clear_qwords saf_cpuid_reg
 .Lcpuid_instruction:
     leaq  saf_mnem(%rip), %rdi
     scan_test s_cpuid
@@ -2275,7 +2270,7 @@ asff_safety_check_file:
     jne   .Lcpuid_checked
     call  asff_cpuid_finish
 .Lcpuid_next_save:
-    movq  $0, saf_cpuid_reg(%rip)
+    clear_qwords saf_cpuid_reg
     call  asff_cpuid_save
 .Lcpuid_checked:
     # S008: Dangerous / privileged / 32-bit ABI instructions
@@ -2487,8 +2482,7 @@ asff_safety_check_file:
     call  asff_saf_err
 601:
     movq  $3, saf_sc_taint(%rip)
-    movq  $0, saf_sc_defined(%rip)
-    movq  $0, saf_rax_ready(%rip)
+    clear_qwords saf_sc_defined, saf_rax_ready
     movl  %r12d, %edi
     call  asff_mem_on_syscall
     # Note: syscall could be sys_exit; treat as potential terminator only if exit, keep last_term=1 for S009 safety on exit blocks
@@ -2612,7 +2606,7 @@ asff_safety_check_file:
 .Llea_rsp_unknown:
     movq  $1, asff_mem_dyn_rsp(%rip)
 .Llea_rsp_done:
-    movq  $0, saf_last_term(%rip)
+    clear_qwords saf_last_term
     jmp   .Lp2_next_stmt
 .Limmediate_rsp:
     # 7) subq / addq $imm, %rsp
@@ -2633,7 +2627,7 @@ asff_safety_check_file:
     subq  %rax, saf_sp_delta(%rip)
     movq  %rax, %rdi
     call  asff_mem_on_sub_rsp
-    movq  $0, saf_last_term(%rip)
+    clear_qwords saf_last_term
     jmp   .Lp2_next_stmt
 662:
     leaq  saf_mnem(%rip), %rdi
@@ -2653,7 +2647,7 @@ asff_safety_check_file:
     addq  %rax, saf_sp_delta(%rip)
     movq  %rax, %rdi
     call  asff_mem_on_add_rsp
-    movq  $0, saf_last_term(%rip)
+    clear_qwords saf_last_term
     jmp   .Lp2_next_stmt
 
 67:
@@ -2665,8 +2659,7 @@ asff_safety_check_file:
     scan_test s_leaveq
     jz    68f
 671:
-    movq  $0, saf_last_term(%rip)
-    movq  $0, saf_sp_delta(%rip)
+    clear_qwords saf_last_term, saf_sp_delta
     call  asff_mem_on_leave
     movq  saf_push_depth(%rip), %rdx
     testq %rdx, %rdx
@@ -2694,7 +2687,7 @@ asff_safety_check_file:
     jz    69f
 681:
     movq  $1, saf_rdx_ready(%rip)
-    movq  $0, saf_last_term(%rip)
+    clear_qwords saf_last_term
     jmp   .Lp2_next_stmt
 
 69:
@@ -2718,7 +2711,7 @@ asff_safety_check_file:
     scan_test s_idivl
     jz    70f
 691:
-    movq  $0, saf_last_term(%rip)
+    clear_qwords saf_last_term
     cmpq  $0, saf_rdx_ready(%rip)
     jne   .Lp2_next_stmt
     testl %r12d, %r12d
@@ -2729,7 +2722,7 @@ asff_safety_check_file:
 
 70:
     # 11) General destination-register tracking (for S002 callee-saved clobber, rax_ready, rdx_ready, sc_taint clear)
-    movq  $0, saf_last_term(%rip)
+    clear_qwords saf_last_term
 
     # cmp* and test* do NOT write their destination operand!
     leaq  saf_mnem(%rip), %rdi
@@ -2902,7 +2895,7 @@ asff_saf_push:
     jz    .Lstack_push_apply
     call  asff_saf_report_sc_read
 .Lstack_push_apply:
-    movq  $0, saf_last_term(%rip)
+    clear_qwords saf_last_term
     subq  $8, saf_sp_delta(%rip)
     call  asff_mem_on_push
     leaq  saf_op1(%rip), %rdi
@@ -2929,7 +2922,7 @@ asff_saf_push:
 # Apply one popq, with its register in saf_op1.
 asff_saf_pop:
     subq  $8, %rsp
-    movq  $0, saf_last_term(%rip)
+    clear_qwords saf_last_term
     addq  $8, saf_sp_delta(%rip)
     call  asff_mem_on_pop
     # Clear syscall taint / mark rax/rdx if popped into them
@@ -3107,7 +3100,7 @@ asff_saf_test_branch:
     xorl  %eax, %eax
     cmpq  $7, saf_args_pending(%rip)
     cmove %r12d, %eax
-    movq  $0, saf_args_pending(%rip)
+    clear_qwords saf_args_pending
     jmp   .Ltest_branch_done
 .Ltest_branch_no_match:
     xorl  %eax, %eax
@@ -3143,7 +3136,7 @@ asff_saf_read_space_tab:
     movl  $4, %edx
     call  asff_saf_read_macro_args
     movq  saf_args_pending(%rip), %rax
-    movq  $0, saf_args_pending(%rip)
+    clear_qwords saf_args_pending
     cmpq  $15, %rax
     sete  %al
     movzbl %al, %eax
@@ -3157,7 +3150,7 @@ asff_saf_read_macro_args:
     subq  $8, %rsp
     movq  %rdi, %r12
     movl  %edx, %r13d
-    movq  $0, saf_args_pending(%rip)
+    clear_qwords saf_args_pending
     xorl  %r14d, %r14d
 .Largs_parse:
     call  asff_saf_skip_arg_space
@@ -3239,7 +3232,7 @@ asff_saf_clear_operand:
     incq  %rsi
     jmp   .Lclear_skip
 .Lclear_empty:
-    movq  $0, saf_clear_cursor(%rip)
+    clear_qwords saf_clear_cursor
     ret
 
 # rsi = argument cursor, r9d = stop at keyword assignment. Write saf_op2,

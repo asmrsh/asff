@@ -551,7 +551,7 @@ asff_fix_file_with_capacity:
     leaq  fx_code_buf(%rip), %rdi
     xorq  %rcx, %rcx
     xorl  %edx, %edx                 # in_quote
-    movq  $0, fx_cmt_ptr(%rip)
+    clear_qwords fx_cmt_ptr
     xorl  %r12d, %r12d               # has_semicolon
 35:
     movzbl (%rsi), %eax
@@ -609,7 +609,7 @@ asff_fix_file_with_capacity:
     scan_test_pair mem_starts_with, fx_code_buf, fx_bss
     jz    393f
 392:
-    movq  $0, fx_in_text(%rip)
+    clear_qwords fx_in_text
     jmp   .Lfx_emit_orig
 393:
     scan_test_pair mem_starts_with, fx_code_buf, fx_section
@@ -618,7 +618,7 @@ asff_fix_file_with_capacity:
     jnz   394f
     scan_test_pair asff_contains, fx_code_buf, fx_exec_q
     jnz   394f
-    movq  $0, fx_in_text(%rip)
+    clear_qwords fx_in_text
     jmp   .Lfx_emit_orig
 394:
     movq  $1, fx_in_text(%rip)
