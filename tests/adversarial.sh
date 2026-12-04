@@ -249,6 +249,32 @@ sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/value=%dil/value=%cl/
     "$TMP/test-jz.s" > "$TMP/test-jz-taint.s"
 expect_rule "test-jz-tainted-register" "S004" "$TMP/test-jz-taint.s" --no-asm
 
+cat > "$TMP/address-call.s" <<'EOF'
+.macro gas_call_addr address, callee
+    leaq \address(%rip), %rdi
+    call \callee
+.endm
+.section .rodata
+message: .asciz "ok"
+.text
+.globl asff_address_call
+asff_address_call:
+    subq $8, %rsp
+    gas_call_addr message, .Lcallee
+    gas_call_addr callee=.Lcallee, address=message
+    addq $8, %rsp
+    ret
+.Lcallee:
+    ret
+EOF
+expect_clean "address-call-positional-and-keyword" "$TMP/address-call.s"
+sed 's/callee=\.Lcallee/callee=.Lmissing/' \
+    "$TMP/address-call.s" > "$TMP/address-call-missing.s"
+expect_rule "address-call-missing-local-target" "S010" "$TMP/address-call-missing.s" --no-asm
+sed -e '/gas_call_addr message/i\    std' -e '/gas_call_addr message/a\    cld' \
+    "$TMP/address-call.s" > "$TMP/address-call-df.s"
+expect_rule "address-call-checks-direction-flag" "M008" "$TMP/address-call-df.s"
+
 cat > "$TMP/comdat.s" <<'EOF'
 .include "gas-macros/elf.inc"
 .data
