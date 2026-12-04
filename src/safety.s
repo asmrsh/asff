@@ -1532,8 +1532,7 @@ asff_safety_check_file:
 .Lp1_case_next:
     call  asff_saf_case_next
     gas_test_jz l, %eax, .Lp1_next
-    leaq  saf_op2(%rip), %rdi
-    call  asff_mark_known_label
+    gas_call_addr saf_op2, asff_mark_known_label
     jmp   .Lp1_case_next
 .Lp1_space_tab:
     call  asff_saf_read_space_tab
