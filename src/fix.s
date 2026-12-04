@@ -37,13 +37,9 @@ fx_equ_one:   .asciz ", 1\n"
 fx_endif_nl:  .asciz ".endif\n"
 fx_inc_pfx:   .asciz "INC_"
 
-fx_text:      .asciz ".text"
-fx_rodata:    .asciz ".rodata"
-fx_data:      .asciz ".data"
-fx_bss:       .asciz ".bss"
-fx_section:   .asciz ".section"
-fx_macro:     .asciz ".macro"
-fx_endm:      .asciz ".endm"
+.irp name, text, rodata, data, bss, section, macro, endm
+fx_\name: .asciz ".\name"
+.endr
 fx_exec_q:    .asciz "x\""
 
 .irp name, movq, movl, cmpq, cmpl, cmpw, cmpb, addq, subq, shlq, shrq, salq, sarq, imulq, imull, leaq, jmp

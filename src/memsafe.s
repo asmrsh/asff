@@ -19,6 +19,29 @@
 .include "std/io.inc"
 .include "include/scan_ops.inc"
 
+# Form 1 << register ID, using %ecx as the shift count.
+.macro mem_reg_mask dst, id=
+    .ifnb \id
+        movl  \id, %ecx
+    .endif
+    movq  $1, \dst
+    shlq  %cl, \dst
+.endm
+
+# Emit one size entry for each listed move mnemonic.
+.macro mem_move_entries bytes, names:vararg
+    .irp name, \names
+        .quad ms_\name, \bytes
+    .endr
+.endm
+
+# Emit each spelling of a register with the same internal ID.
+.macro mem_reg_names id, names:vararg
+    .irp name, \names
+        .quad mr_\name, \id
+    .endr
+.endm
+
 .section .rodata
 msg_m001: .asciz ": \033[31mM001\033[0m dangling stack pointer returned in `%rax` (use-after-return)\n"
 msg_m002_rz: .asciz ": \033[31mM002\033[0m stack access outside the 128-byte red zone or reload of a slot clobbered by a call\n"
@@ -50,17 +73,17 @@ ms_\name: .asciz "\name"
 ms_movd:    .asciz "movd"
 .align 8
 mem_move_widths:
-    .quad ms_movaps, 16, ms_movups, 16, ms_movapd, 16, ms_movupd, 16
+    mem_move_entries 16, movaps, movups, movapd, movupd
     .quad ms_movdqa, 16, ms_movdqu, 16, ms_movss, 4, ms_movsd, 8, ms_movd, 4
-    .quad ms_movdqa32, 16, ms_movdqa64, 16, ms_movdqu8, 16
-    .quad ms_movdqu16, 16, ms_movdqu32, 16, ms_movdqu64, 16
+    mem_move_entries 16, movdqa32, movdqa64, movdqu8
+    mem_move_entries 16, movdqu16, movdqu32, movdqu64
     .quad 0
 .balign 8
 # Recognized copy operations. Negative widths mark zero-extending loads.
 mem_raw_moves:
     .quad ms_movq, 8, ms_movl, 4, ms_movw, 2, ms_movb, 1
-    .quad ms_movaps, 16, ms_movups, 16, ms_movapd, 16, ms_movupd, 16
-    .quad ms_movdqa, 16, ms_movdqu, 16
+    mem_move_entries 16, movaps, movups, movapd, movupd
+    mem_move_entries 16, movdqa, movdqu
     .quad ms_movzbl, -1, ms_movzwl, -2
     .quad 0
 .irp name, movzbl, movzwl, movzb, movsb, movzw, movsw, movsl, cmov
@@ -85,31 +108,12 @@ ms_swrite2: .asciz "SYS_WRITE"
 ms_rip:     .asciz "%rip"
 
 # Pass 1 section & data directives
-md_rodata:  .asciz ".rodata"
-md_text:    .asciz ".text"
-md_data:    .asciz ".data"
-md_bss:     .asciz ".bss"
-md_section: .asciz ".section"
-md_space:   .asciz ".space"
-md_skip:    .asciz ".skip"
-md_zero:    .asciz ".zero"
-md_quad:    .asciz ".quad"
-md_long:    .asciz ".long"
-md_int:     .asciz ".int"
-md_word:    .asciz ".word"
-md_short:   .asciz ".short"
-md_value:   .asciz ".value"
-md_byte:    .asciz ".byte"
-md_asciz:   .asciz ".asciz"
-md_string:  .asciz ".string"
-md_ascii:   .asciz ".ascii"
-md_balign:  .asciz ".balign"
-md_align:   .asciz ".align"
-md_p2align: .asciz ".p2align"
-md_globl:   .asciz ".globl"
-md_global:  .asciz ".global"
-md_equ:     .asciz ".equ"
-md_set:     .asciz ".set"
+.irp name, rodata, text, data, bss, section, space, skip, zero, quad, long, int
+md_\name: .asciz ".\name"
+.endr
+.irp name, word, short, value, byte, asciz, string, ascii, balign, align, p2align, globl, global, equ, set
+md_\name: .asciz ".\name"
+.endr
 
 # Compact register name table for asff_mem_reg_id: pairs of (name_str, id)
 .irp name, rax, eax, ax, al, ah, rbx, ebx, bx, bl, bh, rcx, ecx, cx, cl, ch
@@ -122,14 +126,14 @@ mr_\name: .asciz "%\name"
 .section .rodata
 .balign 8
 mr_table:
-    .quad mr_rax, 0, mr_eax, 0, mr_ax, 0, mr_al, 0, mr_ah, 0
-    .quad mr_rbx, 1, mr_ebx, 1, mr_bx, 1, mr_bl, 1, mr_bh, 1
-    .quad mr_rcx, 2, mr_ecx, 2, mr_cx, 2, mr_cl, 2, mr_ch, 2
-    .quad mr_rdx, 3, mr_edx, 3, mr_dx, 3, mr_dl, 3, mr_dh, 3
-    .quad mr_rsi, 4, mr_esi, 4, mr_si, 4, mr_sil, 4
-    .quad mr_rdi, 5, mr_edi, 5, mr_di, 5, mr_dil, 5
-    .quad mr_rbp, 6, mr_ebp, 6, mr_bp, 6, mr_bpl, 6
-    .quad mr_rsp, 7, mr_esp, 7, mr_sp, 7, mr_spl, 7
+    mem_reg_names 0, rax, eax, ax, al, ah
+    mem_reg_names 1, rbx, ebx, bx, bl, bh
+    mem_reg_names 2, rcx, ecx, cx, cl, ch
+    mem_reg_names 3, rdx, edx, dx, dl, dh
+    mem_reg_names 4, rsi, esi, si, sil
+    mem_reg_names 5, rdi, edi, di, dil
+    mem_reg_names 6, rbp, ebp, bp, bpl
+    mem_reg_names 7, rsp, esp, sp, spl
     .quad 0, 0
 
 .section .bss
@@ -787,9 +791,7 @@ asff_mem_reset_imm_cap:
 # Helper: clear register bit %edi (0..15) in all taint masks, imm, and cap
 # ============================================================================
 asff_mem_clear_reg:
-    movl  %edi, %ecx
-    movq  $1, %rax
-    shlq  %cl, %rax
+    mem_reg_mask %rax, %edi
     notq  %rax
     andq  %rax, mem_stack_ptr_mask(%rip)
     andq  %rax, mem_ro_ptr_mask(%rip)
@@ -832,9 +834,7 @@ asff_mem_check_narrow:
 # ============================================================================
 asff_mem_check_reg_ptr:
     gas_push rbx, r12, r13
-    movl  %edi, %ecx
-    movq  $1, %rbx
-    shlq  %cl, %rbx           # rbx = 1 << reg_id
+    mem_reg_mask %rbx, %edi  # rbx = 1 << reg_id
     movl  %esi, %r12d         # r12d = is_write
     movl  %edx, %r13d         # r13d = suppress
     movq  %rbx, %rdi
@@ -950,8 +950,7 @@ asff_mem_check_deref:
     jl    .Lmcd_done
 
     # Compute bit = 1 << base
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx
 
     # An index may intentionally contain integer address bits. Check the base.
     testq %rdx, mem_narrow_mask(%rip)
@@ -2494,8 +2493,7 @@ asff_mem_on_call:
 2:
     cmpq  $16, %rcx
     jge   3f
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx
     testq $MEM_CALLER_SAVED_MASK, %rdx
     jz    21f
     movq  $-1, (%rdi,%rcx,8)
@@ -2556,8 +2554,7 @@ asff_mem_on_syscall:
     jl    50f
     cmpq  $15, %rcx
     jg    50f
-    movq  $1, %rax
-    shlq  %cl, %rax
+    mem_reg_mask %rax
     orq   %rax, mem_freed_mask(%rip)
     jmp   50f
 
@@ -2983,8 +2980,7 @@ asff_mem_check_insn:
 43:
     testq %rcx, %rcx
     jl    45f
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx
     testq %rdx, mem_stack_ptr_mask(%rip)
     jz    44f
     movl  $1, %r14d
@@ -3018,9 +3014,7 @@ asff_mem_check_insn:
 45:
     movl  %r13d, %edi
     call  asff_mem_clear_reg
-    movl  %r13d, %ecx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx, %r13d
     testl %r14d, %r14d
     jz    46f
     orq   %rdx, mem_stack_ptr_mask(%rip)
@@ -3090,9 +3084,7 @@ asff_mem_check_insn:
     call  asff_mem_reg_id
     testl %eax, %eax
     jl    52f
-    movl  %eax, %ecx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx, %eax
     testq %rdx, mem_unchecked_mask(%rip)
     jz    52f
     movq  $0, mem_unchecked_mask(%rip)
@@ -3101,9 +3093,7 @@ asff_mem_check_insn:
     call  asff_mem_reg_id
     testl %eax, %eax
     jl    53f
-    movl  %eax, %ecx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx, %eax
     testq %rdx, mem_unchecked_mask(%rip)
     jz    53f
     movq  $0, mem_unchecked_mask(%rip)
@@ -3226,9 +3216,7 @@ asff_mem_check_insn:
     jl    632f
     cmpl  $7, %eax            # %rsp itself
     je    6315f
-    movl  %eax, %ecx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx, %eax
     testq %rdx, mem_stack_ptr_mask(%rip)
     jz    632f
 6315:
@@ -3299,9 +3287,7 @@ asff_mem_check_insn:
     scan_prefix ms_and
     jz    65f
 641:
-    movl  %r13d, %ecx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx, %r13d
     testq %rdx, mem_unchecked_mask(%rip)
     jz    .Lmci_done
     movq  $0, mem_unchecked_mask(%rip)
@@ -3320,9 +3306,7 @@ asff_mem_check_insn:
 651:
     movl  %r13d, %edi
     call  asff_mem_clear_reg
-    movl  %r13d, %ecx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx, %r13d
     orq   %rdx, mem_null_mask(%rip)
     movslq %r13d, %rax
     leaq  mem_reg_imm(%rip), %rdx
@@ -3347,9 +3331,7 @@ asff_mem_check_insn:
     testq %rax, %rax
     jnz   661f
     # mov $0, %dst -> mark null!
-    movl  %r13d, %ecx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx, %r13d
     orq   %rdx, mem_null_mask(%rip)
 661:
     movslq %r13d, %rcx
@@ -3444,9 +3426,7 @@ asff_mem_check_insn:
     je    .Lmci_done
     movl  %r13d, %edi
     call  asff_mem_clear_reg
-    movl  %r13d, %ecx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx, %r13d
     orq   %rdx, mem_stack_ptr_mask(%rip)
     orq   %rdx, mem_ptr_mask(%rip)
     movq  $-1, mem_slot_init(%rip)
@@ -3468,12 +3448,8 @@ asff_mem_check_insn:
     # General register copy: propagate pointer facts, immediate and capacity.
     cmpl  %r13d, %ebx
     je    .Lmci_done
-    movl  %ebx, %ecx
-    movq  $1, %r14            # src_bit
-    shlq  %cl, %r14
-    movl  %r13d, %ecx
-    movq  $1, %r15            # dst_bit
-    shlq  %cl, %r15
+    mem_reg_mask %r14, %ebx  # src_bit
+    mem_reg_mask %r15, %r13d  # dst_bit
 
     # Read src bits, imm, cap BEFORE clearing dst
     xorl  %ebp, %ebp          # bit0=stack, bit1=ro, bit2=null, bit3=freed, bit4=unck, bit5=ptr
@@ -3609,9 +3585,7 @@ asff_mem_check_insn:
     call  asff_mem_is_reg32
     testl %eax, %eax
     jz    711f
-    movl  %r13d, %ecx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx, %r13d
     testq %rdx, mem_ptr_mask(%rip)
     jz    711f
     testl %r12d, %r12d
@@ -3619,9 +3593,7 @@ asff_mem_check_insn:
     leaq  msg_m011(%rip), %rdi
     call  asff_saf_err
 711:
-    movl  %r13d, %ecx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx, %r13d
     notq  %rdx
     andq  %rdx, mem_null_mask(%rip)
     andq  %rdx, mem_unchecked_mask(%rip)
@@ -3750,9 +3722,7 @@ asff_mem_check_insn:
     cmpl  $1, %r14d
     jne   87f
     # inc/dec reg: clear null, unchecked, imm, cap; preserve pointer masks
-    movl  %eax, %ecx
-    movq  $1, %rdx
-    shlq  %cl, %rdx
+    mem_reg_mask %rdx, %eax
     notq  %rdx
     andq  %rdx, mem_null_mask(%rip)
     andq  %rdx, mem_unchecked_mask(%rip)

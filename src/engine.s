@@ -56,9 +56,9 @@ arg_devnull:     .asciz "/dev/null"
 msg_fix_write:   .asciz ": could not write automatic fixes\n"
 msg_a001:        .asciz ": \033[31mA001\033[0m assembler verification failed (`as --fatal-warnings`)\n"
 
-str_globl:       .asciz ".globl"
-str_global:      .asciz ".global"
-str_ifndef:      .asciz ".ifndef"
+.irp name, globl, global, ifndef
+str_\name: .asciz ".\name"
+.endr
 str_start:       .asciz "_start"
 
 msg_w001:        .asciz ": \033[33mW001\033[0m trailing whitespace\n"
@@ -200,9 +200,9 @@ asff_is_asm_file:
     popq  %rbx
     ret
 .section .rodata
-asff_ext_s:   .asciz ".s"
-asff_ext_inc: .asciz ".inc"
-asff_ext_asm: .asciz ".asm"
+.irp name, s, inc, asm
+asff_ext_\name: .asciz ".\name"
+.endr
 .text
 
 # Print u64 in %rdi as decimal

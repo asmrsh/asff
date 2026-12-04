@@ -40,22 +40,13 @@ msg_s012: .asciz ": \033[31mS012\033[0m unmatched conditional (`.if`/`.endif`) o
 
 s_noqa1:    .asciz "asff: allow"
 s_noqa2:    .asciz "noqa"
-s_globl:    .asciz ".globl"
-s_global:   .asciz ".global"
-s_text:     .asciz ".text"
-s_rodata:   .asciz ".rodata"
-s_data:     .asciz ".data"
-s_bss:      .asciz ".bss"
-s_section:  .asciz ".section"
+.irp name, globl, global, text, rodata, data, bss, section
+s_\name: .asciz ".\name"
+.endr
 s_dottext:  .asciz ".text"
-s_if:       .asciz ".if"
-s_ifdef:    .asciz ".ifdef"
-s_ifndef:   .asciz ".ifndef"
-s_ifb:      .asciz ".ifb"
-s_ifnb:     .asciz ".ifnb"
-s_endif:    .asciz ".endif"
-s_macro:    .asciz ".macro"
-s_endm:     .asciz ".endm"
+.irp name, if, ifdef, ifndef, ifb, ifnb, endif, macro, endm
+s_\name: .asciz ".\name"
+.endr
 s_returns_void: .asciz "# asff: returns-void"
 s_cfi_start: .asciz ".cfi_startproc"
 s_cfi_end:  .asciz ".cfi_endproc"

@@ -38,9 +38,9 @@ p_\mnemonic: .asciz "\mnemonic"
 .endr
 
 p_cfi:     .asciz ".cfi_"
-p_loc:     .asciz ".loc"
-p_p2align: .asciz ".p2align"
-p_align:   .asciz ".align"
+.irp name, loc, p2align, align
+p_\name: .asciz ".\name"
+.endr
 
 .irp mnemonic, cmp, test, xor, and, or, add, sub, neg
 p_\mnemonic: .asciz "\mnemonic"
