@@ -15,6 +15,8 @@
 
 .include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
+.include "asmr-reuse/linux/linux_syscall0.inc"
+.include "asmr-reuse/linux/linux_syscall2.inc"
 .include "std/syscall.inc"
 .include "std/mem.inc"
 .include "std/io.inc"
@@ -649,10 +651,7 @@ asff_lbl_grow:
     jb    .Llbl_rehash
     cmpq  $(SAF_LABEL_CAP * SAF_LABEL_STRIDE), %r13
     je    .Llbl_grow_done
-    movq  $STD_SYS_MUNMAP, %rax
-    movq  %r12, %rdi
-    movq  %r13, %rsi
-    syscall
+    linux_syscall2 $STD_SYS_MUNMAP, %r12, %r13
     jmp   .Llbl_grow_done
 .Llbl_alloc_failed:
     movq  $1, saf_lbl_overflow(%rip)
@@ -2792,8 +2791,7 @@ asff_safety_check_file:
     incq  %rsi
     shlq  $4, %rsi
     movq  saf_lbl_base(%rip), %rdi
-    movq  $STD_SYS_MUNMAP, %rax
-    syscall
+    linux_syscall0 $STD_SYS_MUNMAP
 .Lp2_free_done:
     addq  $24, %rsp
     gas_pop r15, r14, r13, r12, rbx, rbp

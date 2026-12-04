@@ -6,6 +6,9 @@
 .include "linux/errno.inc"
 .include "linux/syscall.inc"
 .include "mem/mem.inc"
+.include "asmr-reuse/linux/linux_syscall1.inc"
+.include "asmr-reuse/linux/linux_syscall2.inc"
+.include "asmr-reuse/linux/linux_syscall3.inc"
 .include "std/syscall.inc"
 .include "std/mem.inc"
 .include "std/io.inc"
@@ -696,9 +699,7 @@ eng_free_file:
     movq  eng_cur_cap(%rip), %rsi
     testq %rsi, %rsi
     jz    1f
-    movq  $STD_SYS_MUNMAP, %rax
-    movq  eng_cur_buf(%rip), %rdi
-    syscall
+    linux_syscall1 $STD_SYS_MUNMAP, eng_cur_buf(%rip)
     movq  $0, eng_cur_cap(%rip)
 1:
     ret
@@ -899,9 +900,7 @@ asff_check_file:
     movq  eng_out_cap(%rip), %rsi
     testq %rsi, %rsi
     jz    .Lchk_fix_done
-    movq  $STD_SYS_MUNMAP, %rax
-    movq  eng_out_ptr(%rip), %rdi
-    syscall
+    linux_syscall1 $STD_SYS_MUNMAP, eng_out_ptr(%rip)
     movq  $0, eng_out_cap(%rip)
 .Lchk_fix_done:
     testq %r13, %r13
@@ -1361,11 +1360,7 @@ asff_walk_path:
     movq  %rax, %r15
 
 .Lwdents:
-    movq  $STD_SYS_GETDENTS64, %rax
-    movq  %r14, %rdi
-    movq  %r15, %rsi
-    movq  $8192, %rdx
-    syscall
+    linux_syscall3 $STD_SYS_GETDENTS64, %r14, %r15, $8192
     testq %rax, %rax
     jle   .Lwalk_munmap
     movq  %rax, 1024(%rsp)
@@ -1410,19 +1405,14 @@ asff_walk_path:
     jmp   .Lwentry
 
 .Lwalk_munmap:
-    movq  $STD_SYS_MUNMAP, %rax
-    movq  %r15, %rdi
-    movq  $8192, %rsi
-    syscall
+    linux_syscall2 $STD_SYS_MUNMAP, %r15, $8192
 .Lwalk_dir_restore:
     cmpq  $0, eng_no_ignore(%rip)
     jne   .Lwalk_close
     movq  1032(%rsp), %rdi
     call  asff_ignore_restore
 .Lwalk_close:
-    movq  $STD_SYS_CLOSE, %rax
-    movq  %r14, %rdi
-    syscall
+    linux_syscall1 $STD_SYS_CLOSE, %r14
     jmp   .Lwalk_done
 
 .Lwalk_file:
