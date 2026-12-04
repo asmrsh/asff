@@ -45,7 +45,7 @@ s_noqa2:    .asciz "noqa"
 s_\name: .asciz ".\name"
 .endr
 s_dottext:  .asciz ".text"
-.irp name, if, ifdef, ifndef, ifb, ifnb, endif, macro, endm
+.irp name, if, ifdef, ifndef, ifb, ifnb, ifc, ifnc, endif, macro, endm
 s_\name: .asciz ".\name"
 .endr
 s_returns_void: .asciz "# asff: returns-void"
@@ -2001,6 +2001,12 @@ asff_safety_check_file:
     jnz   431f
     leaq  saf_mnem(%rip), %rdi
     scan_test s_ifnb
+    jnz   431f
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_ifc
+    jnz   431f
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_ifnc
     jz    432f
 431:
     incq  saf_if_depth(%rip)

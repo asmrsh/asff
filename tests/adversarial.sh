@@ -496,6 +496,23 @@ cat > "$TMP/t20-unclosed-ifnb.s" <<'EOF'
 EOF
 expect_rule "T20-unclosed-ifnb" "S012" "$TMP/t20-unclosed-ifnb.s" "--no-asm"
 
+cat > "$TMP/t20-string-conditions.s" <<'EOF'
+.macro emit register
+    .ifc \register,rax
+        .ascii "rax"
+    .endif
+    .ifnc \register,rax
+        .ascii "other"
+    .endif
+.endm
+.section .rodata
+emit rax
+emit rsi
+EOF
+expect_clean "T20-balanced-ifc-ifnc" "$TMP/t20-string-conditions.s"
+sed '/\.ifnc/{n; n; d;}' "$TMP/t20-string-conditions.s" > "$TMP/t20-unclosed-ifnc.s"
+expect_rule "T20-unclosed-ifnc" "S012" "$TMP/t20-unclosed-ifnc.s" "--no-asm"
+
 # T21: Invalid register width / encoding (A001 via `as --fatal-warnings`)
 cat > "$TMP/t21.s" <<'EOF'
 .text
