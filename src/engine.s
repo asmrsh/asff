@@ -1597,18 +1597,22 @@ asff_walk_targets:
     xorq  %rsi, %rsi
     jmp   asff_walk_path
 
+# Append a decimal counter at the string cursor in %rax and advance it.
+asff_append_u64:
+    pushq %rax
+    movq  %rax, %rsi
+    call  std_u64_to_dec
+    popq  %rdx
+    addq  %rdx, %rax
+    ret
+
 # Shared helper: print "<prefix><eng_files> file(s) checked)" as ok banner
 asff_print_ok_files:
     movq  %rdi, %rsi
     leaq  eng_msg_buf(%rip), %rdi
     call  std_strcpy
-    pushq %rax
     movq  eng_files(%rip), %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_u64_to_dec
-    popq  %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_strcpy
+    call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_files_end(%rip), %rsi
     call  std_strcpy
@@ -1652,23 +1656,13 @@ asff_run_check:
     leaq  eng_msg_buf(%rip), %rdi
     leaq  msg_fix_a(%rip), %rsi
     call  std_strcpy
-    pushq %rax
     movq  eng_fixed_cnt(%rip), %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_u64_to_dec
-    popq  %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_strcpy
+    call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_fix_b(%rip), %rsi
     call  std_strcpy
-    pushq %rax
     movq  eng_fixed_files(%rip), %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_u64_to_dec
-    popq  %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_strcpy
+    call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_fix_c(%rip), %rsi
     call  std_strcpy
@@ -1686,33 +1680,18 @@ asff_run_check:
     leaq  eng_msg_buf(%rip), %rdi
     leaq  msg_found_a(%rip), %rsi
     call  std_strcpy
-    pushq %rax
     movq  eng_errors(%rip), %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_u64_to_dec
-    popq  %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_strcpy
+    call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_found_b(%rip), %rsi
     call  std_strcpy
-    pushq %rax
     movq  eng_warnings(%rip), %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_u64_to_dec
-    popq  %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_strcpy
+    call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_found_warn(%rip), %rsi
     call  std_strcpy
-    pushq %rax
     movq  eng_files(%rip), %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_u64_to_dec
-    popq  %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_strcpy
+    call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_found_c(%rip), %rsi
     call  std_strcpy
@@ -1763,13 +1742,8 @@ asff_run_format:
     leaq  eng_msg_buf(%rip), %rdi
     leaq  msg_fmt_done(%rip), %rsi
     call  std_strcpy
-    pushq %rax
     movq  eng_reformatted(%rip), %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_u64_to_dec
-    popq  %rdi
-    leaq  eng_num_buf(%rip), %rsi
-    call  std_strcpy
+    call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_fmt_of(%rip), %rsi
     call  std_strcpy
