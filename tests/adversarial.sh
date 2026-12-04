@@ -228,7 +228,7 @@ sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/value=%dil/value=%cl/
     "$TMP/space-tab-branch.s" > "$TMP/space-tab-taint.s"
 expect_rule "space-tab-branch-tainted-comparison" "S004" "$TMP/space-tab-taint.s"
 
-for jump in jz jnz js; do
+for jump in jz jnz js jl jle; do
     cat > "$TMP/test-$jump.s" <<EOF
 .text
 .globl asff_test_branch

@@ -3031,8 +3031,8 @@ asff_saf_save_args:
     movl  $GAS_ARG_COUNT, %edx
     jmp   asff_saf_read_macro_args
 
-# Parse gas_test_jz, gas_test_jnz and gas_test_js. Return their normalized
-# jump mnemonic and keep the width, value and target in the argument slots.
+# Parse a gas_test_* branch. Return its normalized jump mnemonic and keep
+# the width, value and target in the argument slots.
 asff_saf_test_branch:
     pushq %r12
     leaq  saf_line_buf(%rip), %rdi
@@ -3046,11 +3046,20 @@ asff_saf_test_branch:
     movl  $0x736a, %r12d                    # js
     cmpw  %r12w, %ax
     je    .Ltest_branch_short
+    movl  $0x6c6a, %r12d                    # jl
+    cmpw  %r12w, %ax
+    jne   .Ltest_branch_jnz
+    cmpb  $'e', 2(%rsi)
+    jne   .Ltest_branch_short
+    movl  $0x656c6a, %r12d                  # jle
+    jmp   .Ltest_branch_long
+.Ltest_branch_jnz:
     movl  $0x656e6a, %r12d                  # jne
     cmpw  $0x6e6a, %ax                      # jn
     jne   .Ltest_branch_no_match
     cmpb  $'z', 2(%rsi)
     jne   .Ltest_branch_no_match
+.Ltest_branch_long:
     incq  %rsi
 .Ltest_branch_short:
     addq  $2, %rsi
