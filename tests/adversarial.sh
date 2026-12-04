@@ -268,6 +268,12 @@ sed 's/rcx, r8,, r10, r11, rax/third = r10, first = rax, second = r8/' \
     "$TMP/save-args.s" > "$TMP/save-args-omit-fourth.s"
 expect_clean "save-args-no-read-for-omitted-fourth" "$TMP/save-args-omit-fourth.s"
 
+sed -E 's/gas_save_args/gas_pass_args/g; s/movq (%[a-z0-9]+), (%\\[a-z]+)/movq \2, \1/; s/rcx, r8,, r10, r11, rax/fourth = rdi, first = rsi, second = rdi/' \
+    "$TMP/save-args.s" > "$TMP/pass-args.s"
+expect_clean "pass-args-reads-and-writes-in-abi-order" "$TMP/pass-args.s" --no-asm
+sed 's/first = rsi/first = rcx/' "$TMP/pass-args.s" > "$TMP/pass-args-taint.s"
+expect_rule "pass-args-reads-tainted-source" "S004" "$TMP/pass-args-taint.s" --no-asm
+
 cat > "$TMP/space-tab-branch.s" <<'EOF'
 .macro gas_space_tab_branch width, value, space, other
     cmp\width\() $' ', \value

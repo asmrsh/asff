@@ -72,7 +72,7 @@ s_\name: .asciz "\name"
 .irp name, gas_clear_qwords, gas_raxne, std_exit, linux_syscall, linux_sysl
 s_\name: .asciz "\name"
 .endr
-.irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, gas_rust_section, mem_streq
+.irp name, gas_save_args, gas_pass_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, gas_rust_section, mem_streq
 s_\name: .asciz "\name"
 .endr
 .equ GAS_ARG_COUNT, 6
@@ -217,6 +217,7 @@ saf_raw_line:    .space 512
 saf_rest_ptr:    .space 8
 saf_clear_cursor: .space 8
 saf_args_pending: .space 8
+saf_args_pass: .space 8
 saf_macro_args: .space GAS_ARG_COUNT*GAS_ARG_SLOT
 saf_branch_step: .space 8
 saf_macro_step: .space 8
@@ -2114,21 +2115,33 @@ asff_safety_check_file:
 .Lp2_try_gas_save_args:
     leaq  saf_mnem(%rip), %rdi
     scan_test s_gas_save_args
+    jnz   .Lp2_read_save_args
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_gas_pass_args
     jz    .Lp2_try_call_addr
-    call  asff_saf_save_args
+    movq  $1, saf_args_pass(%rip)
+    jmp   .Lp2_read_arg_moves
+.Lp2_read_save_args:
+    clear_qwords saf_args_pass
+.Lp2_read_arg_moves:
+    call  asff_saf_arg_moves
     cmpq  $0, saf_args_pending(%rip)
     je    .Lp2_next_stmt
 .Lp2_save_arg_next:
     bsfq  saf_args_pending(%rip), %rcx
     btrq  %rcx, saf_args_pending(%rip)
     leaq  gas_arg_sources(%rip), %rdx
-    movl  (%rdx,%rcx,4), %eax
-    movq  %rax, saf_op1(%rip)
+    movl  (%rdx,%rcx,4), %r8d
     leaq  saf_macro_args(%rip), %rdx
     imulq $GAS_ARG_SLOT, %rcx, %rcx
     movq  (%rdx,%rcx), %rax
     shlq  $8, %rax
     orb   $'%', %al
+    cmpq  $0, saf_args_pass(%rip)
+    je    .Lp2_store_arg_move
+    xchgq %r8, %rax
+.Lp2_store_arg_move:
+    movq  %r8, saf_op1(%rip)
     movq  %rax, saf_op2(%rip)
 .Lp2_macro_movq:
     movl  $0x71766f6d, saf_mnem(%rip)    # movq
@@ -3160,7 +3173,7 @@ asff_saf_clear_start:
     incq  %rcx
     jmp   .Lclear_start_equals
 
-asff_saf_save_args:
+asff_saf_arg_moves:
     leaq  saf_line_buf+13(%rip), %rsi
     leaq  gas_arg_names(%rip), %rdi
     movl  $GAS_ARG_COUNT, %edx
