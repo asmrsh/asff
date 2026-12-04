@@ -21,12 +21,11 @@ description = "Extremely fast assembly linter & formatter (Ruff for assembly), w
 "gas-macros/stack.inc" = ["gas_push", "gas_pop"]
 "linux/errno.inc" = ["LINUX_EINTR"]
 "linux/syscall.inc" = ["LINUX_LSEEK"]
-"mem/mem.inc" = ["mem_ends_with"]
-"std/io.inc" = ["std_alloc", "std_eprint", "std_print", "std_read_file", "std_write_file"]
-"std/mem.inc" = [
-    "std_memcpy", "std_memset", "std_starts_with", "std_strcpy",
-    "std_streq", "std_strlen", "std_u64_to_dec",
+"mem/mem.inc" = [
+    "mem_ends_with", "mem_memcpy", "mem_memset", "mem_starts_with",
+    "mem_strcpy", "mem_streq", "mem_strlen", "mem_u64_to_dec",
 ]
+"std/io.inc" = ["std_alloc", "std_eprint", "std_print", "std_read_file", "std_write_file"]
 "std/proc.inc" = ["std_spawn_wait"]
 "std/syscall.inc" = [
     "STD_O_DIRECTORY", "STD_O_RDONLY", "STD_STDERR", "STD_SYS_CLOSE",

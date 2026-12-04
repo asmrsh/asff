@@ -10,7 +10,6 @@
 .include "asmr-reuse/linux/linux_syscall2.inc"
 .include "asmr-reuse/linux/linux_syscall3.inc"
 .include "std/syscall.inc"
-.include "std/mem.inc"
 .include "std/io.inc"
 .include "std/proc.inc"
 .include "clasm/args.inc"
@@ -166,7 +165,7 @@ asff_load_config:
     jz    1f
     leaq  eng_sym_buf(%rip), %rdi
     leaq  val_bin(%rip), %rsi
-    call  std_streq
+    call  mem_streq
     movq  %rax, eng_is_bin(%rip)
 1:
     ret
@@ -209,7 +208,7 @@ asff_ext_asm: .asciz ".asm"
 # Print u64 in %rdi as decimal
 asff_print_u64:
     leaq  eng_num_buf(%rip), %rsi
-    call  std_u64_to_dec
+    call  mem_u64_to_dec
     leaq  eng_num_buf(%rip), %rdi
     jmp   std_print
 
@@ -573,11 +572,11 @@ asff_match_prefix_tbl:
     je    2f
     movq  %r12, %rdi
     movq  %r13, %rsi
-    call  std_starts_with
+    call  mem_starts_with
     testl %eax, %eax
     jnz   3f
     movq  %r13, %rdi
-    call  std_strlen
+    call  mem_strlen
     leaq  1(%r13,%rax,1), %r13
     jmp   1b
 2:
@@ -990,7 +989,7 @@ asff_check_file:
     # Check .ifndef (for I001)
     gas_push rdi, rcx
     leaq  str_ifndef(%rip), %rsi
-    call  std_starts_with
+    call  mem_starts_with
     gas_pop rcx, rdi
     testl %eax, %eax
     jz    7f
@@ -1003,7 +1002,7 @@ asff_check_file:
 
     gas_push rdi, rcx
     leaq  str_globl(%rip), %rsi
-    call  std_starts_with
+    call  mem_starts_with
     gas_pop rcx, rdi
     testl %eax, %eax
     jz    .Lnext_line
@@ -1044,10 +1043,10 @@ asff_check_file:
     # Allow _start when kind == "bin"
     cmpq  $0, eng_is_bin(%rip)
     je    73f
-    scan_test_pair std_streq, eng_sym_buf, str_start
+    scan_test_pair mem_streq, eng_sym_buf, str_start
     jnz   .Lnext_line
 73:
-    scan_test_pair std_starts_with, eng_sym_buf, eng_prefix
+    scan_test_pair mem_starts_with, eng_sym_buf, eng_prefix
     jnz   .Lnext_line
 
     # Report N001
@@ -1100,7 +1099,7 @@ asff_check_file:
     jne   .Lchk_run_static
     # Only run `as` on `.s` files (not `.asm` which may be NASM syntax)
     movq  %r12, %rdi
-    call  std_strlen
+    call  mem_strlen
     cmpq  $2, %rax
     jl    .Lchk_flush
     cmpb  $'.', -2(%r12,%rax,1)
@@ -1360,7 +1359,7 @@ asff_walk_path:
     cmpq  $0, eng_no_ignore(%rip)
     jne   .Lwjoin
     leaq  dir_build(%rip), %rsi
-    call  std_streq
+    call  mem_streq
     testl %eax, %eax
     jnz   .Lwskip_pop
     jmp   .Lwjoin
@@ -1373,13 +1372,13 @@ asff_walk_path:
     movq  %rsp, %rdi
     addq  $8, %rdi
     movq  %r12, %rsi
-    call  std_strcpy
+    call  mem_strcpy
     movq  %rax, %rdi
     leaq  str_slash(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     movq  %rax, %rdi
     popq  %rsi
-    call  std_strcpy
+    call  mem_strcpy
 
     movq  %rsp, %rdi
     leaq  1(%r13), %rsi
@@ -1461,14 +1460,14 @@ asff_find_flag_val:
     pushq %rcx
     movq  (%r15,%rcx,8), %rdi
     movq  %r12, %rsi
-    call  std_streq
+    call  mem_streq
     popq  %rcx
     testl %eax, %eax
     jnz   3f
     pushq %rcx
     movq  (%r15,%rcx,8), %rdi
     movq  %r13, %rsi
-    call  std_streq
+    call  mem_streq
     popq  %rcx
     testl %eax, %eax
     jnz   3f
@@ -1515,28 +1514,28 @@ asff_find_target:
     # Skip value-taking flags (--match/-m/--exclude/-e) + their argument
     gas_push rcx, rdx, r8
     leaq  str_flag_match(%rip), %rsi
-    call  std_streq
+    call  mem_streq
     gas_pop r8, rdx, rcx
     testl %eax, %eax
     jnz   11f
     movq  (%rdx,%r8,8), %rdi
     gas_push rcx, rdx, r8
     leaq  str_flag_m(%rip), %rsi
-    call  std_streq
+    call  mem_streq
     gas_pop r8, rdx, rcx
     testl %eax, %eax
     jnz   11f
     movq  (%rdx,%r8,8), %rdi
     gas_push rcx, rdx, r8
     leaq  str_flag_excl(%rip), %rsi
-    call  std_streq
+    call  mem_streq
     gas_pop r8, rdx, rcx
     testl %eax, %eax
     jnz   11f
     movq  (%rdx,%r8,8), %rdi
     gas_push rcx, rdx, r8
     leaq  str_flag_e(%rip), %rsi
-    call  std_streq
+    call  mem_streq
     gas_pop r8, rdx, rcx
     testl %eax, %eax
     jnz   11f
@@ -1576,7 +1575,7 @@ asff_walk_targets:
 asff_append_u64:
     pushq %rax
     movq  %rax, %rsi
-    call  std_u64_to_dec
+    call  mem_u64_to_dec
     popq  %rdx
     addq  %rdx, %rax
     ret
@@ -1585,12 +1584,12 @@ asff_append_u64:
 asff_print_ok_files:
     movq  %rdi, %rsi
     leaq  eng_msg_buf(%rip), %rdi
-    call  std_strcpy
+    call  mem_strcpy
     movq  eng_files(%rip), %rdi
     call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_files_end(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     leaq  eng_msg_buf(%rip), %rdi
     jmp   clasm_print_ok
 
@@ -1630,17 +1629,17 @@ asff_run_check:
     jle   25f
     leaq  eng_msg_buf(%rip), %rdi
     leaq  msg_fix_a(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     movq  eng_fixed_cnt(%rip), %rdi
     call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_fix_b(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     movq  eng_fixed_files(%rip), %rdi
     call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_fix_c(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     leaq  eng_msg_buf(%rip), %rdi
     call  clasm_print_ok
 25:
@@ -1654,22 +1653,22 @@ asff_run_check:
 3:
     leaq  eng_msg_buf(%rip), %rdi
     leaq  msg_found_a(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     movq  eng_errors(%rip), %rdi
     call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_found_b(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     movq  eng_warnings(%rip), %rdi
     call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_found_warn(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     movq  eng_files(%rip), %rdi
     call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_found_c(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     cmpq  $0, eng_errors(%rip)
     jne   4f
     leaq  msg_warn_prefix(%rip), %rdi
@@ -1716,12 +1715,12 @@ asff_run_format:
     je    4f
     leaq  eng_msg_buf(%rip), %rdi
     leaq  msg_fmt_done(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     movq  eng_reformatted(%rip), %rdi
     call  asff_append_u64
     movq  %rax, %rdi
     leaq  msg_fmt_of(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     leaq  eng_msg_buf(%rip), %rdi
     call  clasm_print_ok
     xorq  %rax, %rax

@@ -4,7 +4,7 @@
 .include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
 .include "std/syscall.inc"
-.include "std/mem.inc"
+.include "mem/mem.inc"
 .include "std/io.inc"
 
 # Rule flags:
@@ -79,19 +79,19 @@ asff_ignore_load_dir:
     addq  $2, %rax
 1:
     movq  %rax, %rdi
-    call  std_strlen
+    call  mem_strlen
     movq  %rax, 0(%rsp)        # base_len
 3:
     # Build "<dir>/.gitignore" in ign_path_buf
     leaq  ign_path_buf(%rip), %rdi
     movq  %r12, %rsi
-    call  std_strcpy
+    call  mem_strcpy
     movq  %rax, %rdi
     leaq  ign_slash(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     movq  %rax, %rdi
     leaq  ign_filename(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
 
     leaq  ign_path_buf(%rip), %rdi
     leaq  ign_read_buf(%rip), %rsi

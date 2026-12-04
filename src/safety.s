@@ -18,7 +18,7 @@
 .include "asmr-reuse/linux/linux_syscall0.inc"
 .include "asmr-reuse/linux/linux_syscall2.inc"
 .include "std/syscall.inc"
-.include "std/mem.inc"
+.include "mem/mem.inc"
 .include "std/io.inc"
 .include "include/scan_ops.inc"
 
@@ -389,8 +389,8 @@ asff_scan_starts_with:
     ret
 .Lscan_compare_tail:
     testl %edx, %edx
-    jnz   std_starts_with
-    jmp   std_streq
+    jnz   mem_starts_with
+    jmp   mem_streq
 .Lscan_compare_yes:
     movl  $1, %eax
     ret
@@ -1379,7 +1379,7 @@ asff_record_branch_snap:
     leaq  48(%rax), %rdi
     leaq  saf_push_stack(%rip), %rsi
     movq  $128, %rdx
-    jmp   std_memcpy
+    jmp   mem_memcpy
 .Ledge_merge:
     movq  asff_mem_narrow_mask(%rip), %rdx
     andq  %rdx, 176(%rax)
@@ -1431,7 +1431,7 @@ asff_restore_label_snap:
     leaq  saf_push_stack(%rip), %rdi
     leaq  48(%rax), %rsi
     movq  $128, %rdx
-    jmp   std_memcpy
+    jmp   mem_memcpy
 .Llabel_merge:
     movq  176(%rax), %rdx
     andq  %rdx, asff_mem_narrow_mask(%rip)
@@ -1522,7 +1522,7 @@ asff_cpuid_restore:
     leaq  saf_op2(%rip), %rdi
     movq  saf_cpuid_reg(%rip), %rsi
     testq %rsi, %rsi
-    jnz   std_streq
+    jnz   mem_streq
     xorl  %eax, %eax
     ret
 
@@ -1548,11 +1548,11 @@ asff_safety_check_file:
     movq  $(SAF_LABEL_CAP - 1), saf_lbl_mask(%rip)
     xorl  %esi, %esi
     movq  $(SAF_LABEL_CAP * SAF_LABEL_STRIDE), %rdx
-    call  std_memset
+    call  mem_memset
     leaq  saf_glb_ht(%rip), %rdi
     xorl  %esi, %esi
     movq  $131072, %rdx
-    call  std_memset
+    call  mem_memset
     call  asff_mem_reset_file
 
     # ---- PASS 1: collect .L* local labels, .globl/.global symbols, & section symbols/sizes ----
@@ -1718,7 +1718,7 @@ asff_safety_check_file:
     # Copy cleaned line to saf_raw_line so we can split on unquoted ';' statements
     leaq  saf_raw_line(%rip), %rdi
     leaq  saf_line_buf(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     leaq  saf_raw_line(%rip), %rax
     movq  %rax, saf_rest_ptr(%rip)
 
@@ -1812,7 +1812,7 @@ asff_safety_check_file:
     leaq  saf_line_buf(%rip), %rsi
     movq  %rcx, %rdx
     pushq %rcx
-    call  std_memcpy
+    call  mem_memcpy
     popq  %rcx
     leaq  saf_tok(%rip), %rdi
     movb  $0, (%rdi,%rcx,1)
@@ -1829,7 +1829,7 @@ asff_safety_check_file:
     jmp   301b
 303:
     leaq  saf_line_buf(%rip), %rdi
-    call  std_strcpy
+    call  mem_strcpy
 
     # Ignore labels in non-text sections or inside macros
     cmpq  $0, saf_in_text(%rip)
@@ -1924,7 +1924,7 @@ asff_safety_check_file:
     jmp   .Lp2_lock_space
 .Lp2_lock_body:
     leaq  saf_line_buf(%rip), %rdi
-    call  std_strcpy
+    call  mem_strcpy
     call  asff_split_insn
 .Lp2_prefix_done:
     leaq  saf_mnem(%rip), %rdi
@@ -2227,7 +2227,7 @@ asff_safety_check_file:
 .Lp2_space_tab_value:
     leaq  saf_op2(%rip), %rdi
     leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     jmp   .Lp2_plain_insn
 .Lp2_space_tab_jump:
     movb  $0, saf_op2(%rip)
@@ -2239,7 +2239,7 @@ asff_safety_check_file:
     leaq  saf_macro_args+2*GAS_ARG_SLOT(%rip), %rsi
 .Lp2_space_tab_target:
     leaq  saf_op1(%rip), %rdi
-    call  std_strcpy
+    call  mem_strcpy
 
 .Lp2_plain_insn:
     # Lookahead must start at the very next statement.

@@ -11,7 +11,6 @@
 
 .include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
-.include "std/mem.inc"
 .include "std/io.inc"
 .include "include/scan_ops.inc"
 

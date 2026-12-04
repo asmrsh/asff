@@ -7,7 +7,7 @@
 
 .include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
-.include "std/mem.inc"
+.include "mem/mem.inc"
 .include "std/io.inc"
 .include "include/scan_ops.inc"
 
@@ -178,7 +178,7 @@ fx_make_guard:
     cmpl  $'9', %eax
     jg    3f
     leaq  fx_inc_pfx(%rip), %rsi
-    call  std_strcpy
+    call  mem_strcpy
     leaq  fx_guard_buf(%rip), %rdi
     subq  %rdi, %rax
     movq  %rax, %rdx
@@ -249,7 +249,7 @@ fx_has_ifndef:
     jg    5f
     movq  %rcx, %rdi
     leaq  fx_ifndef(%rip), %rsi
-    call  std_starts_with
+    call  mem_starts_with
     testl %eax, %eax
     jnz   .Lhi_yes
 5:
@@ -602,22 +602,22 @@ asff_fix_file_with_capacity:
     # Track section & macro state
     cmpb  $'.', fx_code_buf(%rip)
     jne   40f
-    scan_test_pair std_starts_with, fx_code_buf, fx_text
+    scan_test_pair mem_starts_with, fx_code_buf, fx_text
     jz    391f
     movq  $1, fx_in_text(%rip)
     jmp   .Lfx_emit_orig
 391:
-    scan_test_pair std_starts_with, fx_code_buf, fx_rodata
+    scan_test_pair mem_starts_with, fx_code_buf, fx_rodata
     jnz   392f
-    scan_test_pair std_starts_with, fx_code_buf, fx_data
+    scan_test_pair mem_starts_with, fx_code_buf, fx_data
     jnz   392f
-    scan_test_pair std_starts_with, fx_code_buf, fx_bss
+    scan_test_pair mem_starts_with, fx_code_buf, fx_bss
     jz    393f
 392:
     movq  $0, fx_in_text(%rip)
     jmp   .Lfx_emit_orig
 393:
-    scan_test_pair std_starts_with, fx_code_buf, fx_section
+    scan_test_pair mem_starts_with, fx_code_buf, fx_section
     jz    395f
     scan_test_pair asff_contains, fx_code_buf, fx_text
     jnz   394f
@@ -629,12 +629,12 @@ asff_fix_file_with_capacity:
     movq  $1, fx_in_text(%rip)
     jmp   .Lfx_emit_orig
 395:
-    scan_test_pair std_starts_with, fx_code_buf, fx_macro
+    scan_test_pair mem_starts_with, fx_code_buf, fx_macro
     jz    396f
     incq  fx_macro_depth(%rip)
     jmp   .Lfx_emit_orig
 396:
-    scan_test_pair std_starts_with, fx_code_buf, fx_endm
+    scan_test_pair mem_starts_with, fx_code_buf, fx_endm
     jz    .Lfx_emit_orig
     cmpq  $0, fx_macro_depth(%rip)
     jle   .Lfx_emit_orig
@@ -655,7 +655,7 @@ asff_fix_file_with_capacity:
     call  fx_parse_insn
     # Never touch label lines (mnem ends with ':')
     leaq  fx_mnem(%rip), %rdi
-    call  std_strlen
+    call  mem_strlen
     testq %rax, %rax
     jz    .Lfx_emit_orig
     leaq  fx_mnem(%rip), %rcx
@@ -663,9 +663,9 @@ asff_fix_file_with_capacity:
     je    .Lfx_emit_orig
 
     # ---- Fix P001: movq/movl $0, %reg -> xorl %r32, %r32 ----
-    scan_test_pair std_streq, fx_mnem, fx_movq
+    scan_test_pair mem_streq, fx_mnem, fx_movq
     jnz   .Lfx_p001_chk
-    scan_test_pair std_streq, fx_mnem, fx_movl
+    scan_test_pair mem_streq, fx_mnem, fx_movl
     jz    .Lfx_p002
 .Lfx_p001_chk:
     leaq  fx_op1(%rip), %rdi
@@ -700,13 +700,13 @@ asff_fix_file_with_capacity:
 
     # ---- Fix P003: movq %r64, %r64 -> delete ----
 .Lfx_p003:
-    scan_test_pair std_streq, fx_mnem, fx_movq
+    scan_test_pair mem_streq, fx_mnem, fx_movq
     jz    .Lfx_emit_orig
     leaq  fx_op1(%rip), %rdi
     call  asff_perf_is_gpr64
     testl %eax, %eax
     jz    .Lfx_emit_orig
-    scan_test_pair std_streq, fx_op1, fx_op2
+    scan_test_pair mem_streq, fx_op1, fx_op2
     jz    .Lfx_emit_orig
     call  fx_emit_deleted
     incq  fx_cnt(%rip)
@@ -714,13 +714,13 @@ asff_fix_file_with_capacity:
 
     # ---- Fix P002: cmp{q,l,w,b} $0, %reg -> test{q,l,w,b} %reg, %reg ----
 .Lfx_p002:
-    scan_test_pair std_streq, fx_mnem, fx_cmpq
+    scan_test_pair mem_streq, fx_mnem, fx_cmpq
     jnz   .Lfx_p002_q
-    scan_test_pair std_streq, fx_mnem, fx_cmpl
+    scan_test_pair mem_streq, fx_mnem, fx_cmpl
     jnz   .Lfx_p002_l
-    scan_test_pair std_streq, fx_mnem, fx_cmpw
+    scan_test_pair mem_streq, fx_mnem, fx_cmpw
     jnz   .Lfx_p002_w
-    scan_test_pair std_streq, fx_mnem, fx_cmpb
+    scan_test_pair mem_streq, fx_mnem, fx_cmpb
     jz    .Lfx_p004
     # cmpb
     leaq  fx_op1(%rip), %rdi
@@ -783,17 +783,17 @@ asff_fix_file_with_capacity:
 
     # ---- Fix P004: addq/subq/shlq/shrq/salq/sarq $0, %r64 -> delete ----
 .Lfx_p004:
-    scan_test_pair std_streq, fx_mnem, fx_addq
+    scan_test_pair mem_streq, fx_mnem, fx_addq
     jnz   .Lfx_p004_chk
-    scan_test_pair std_streq, fx_mnem, fx_subq
+    scan_test_pair mem_streq, fx_mnem, fx_subq
     jnz   .Lfx_p004_chk
-    scan_test_pair std_streq, fx_mnem, fx_shlq
+    scan_test_pair mem_streq, fx_mnem, fx_shlq
     jnz   .Lfx_p004_chk
-    scan_test_pair std_streq, fx_mnem, fx_shrq
+    scan_test_pair mem_streq, fx_mnem, fx_shrq
     jnz   .Lfx_p004_chk
-    scan_test_pair std_streq, fx_mnem, fx_salq
+    scan_test_pair mem_streq, fx_mnem, fx_salq
     jnz   .Lfx_p004_chk
-    scan_test_pair std_streq, fx_mnem, fx_sarq
+    scan_test_pair mem_streq, fx_mnem, fx_sarq
     jz    .Lfx_p005
 .Lfx_p004_chk:
     leaq  fx_op1(%rip), %rdi
@@ -815,9 +815,9 @@ asff_fix_file_with_capacity:
 
     # ---- Fix P005: imulq/imull $2^k, %reg -> shlq/shll $k, %reg ----
 .Lfx_p005:
-    scan_test_pair std_streq, fx_mnem, fx_imulq
+    scan_test_pair mem_streq, fx_mnem, fx_imulq
     jnz   .Lfx_p005_q
-    scan_test_pair std_streq, fx_mnem, fx_imull
+    scan_test_pair mem_streq, fx_mnem, fx_imull
     jz    .Lfx_p007
     # imull
     leaq  fx_op2(%rip), %rdi
@@ -857,7 +857,7 @@ asff_fix_file_with_capacity:
     call  fx_emit_str
     movq  %rbp, %rdi
     leaq  fx_num_buf(%rip), %rsi
-    call  std_u64_to_dec
+    call  mem_u64_to_dec
     leaq  fx_num_buf(%rip), %rdi
     call  fx_emit_str
     leaq  fx_comma_sp(%rip), %rdi
@@ -870,7 +870,7 @@ asff_fix_file_with_capacity:
 
     # ---- Fix P007: leaq (%r64), %r64 -> movq %src, %dst (or delete if same) ----
 .Lfx_p007:
-    scan_test_pair std_streq, fx_mnem, fx_leaq
+    scan_test_pair mem_streq, fx_mnem, fx_leaq
     jz    .Lfx_p008
     leaq  fx_op1(%rip), %rdi
     leaq  fx_base_buf(%rip), %rsi
@@ -881,7 +881,7 @@ asff_fix_file_with_capacity:
     call  asff_perf_is_gpr64
     testl %eax, %eax
     jz    .Lfx_emit_orig
-    scan_test_pair std_streq, fx_base_buf, fx_op2
+    scan_test_pair mem_streq, fx_base_buf, fx_op2
     jz    .Lfx_p007_mov
     call  fx_emit_deleted
     incq  fx_cnt(%rip)
@@ -904,7 +904,7 @@ asff_fix_file_with_capacity:
 
     # ---- Fix P008: jmp <label> to immediately following <label>: -> delete ----
 .Lfx_p008:
-    scan_test_pair std_streq, fx_mnem, fx_jmp
+    scan_test_pair mem_streq, fx_mnem, fx_jmp
     jz    .Lfx_emit_orig
     movq  %r13, %rdi
     movq  %r15, %rsi

@@ -15,7 +15,7 @@
 
 .include "gas-macros/stack.inc"
 .include "gas-macros/branch.inc"
-.include "std/mem.inc"
+.include "mem/mem.inc"
 .include "std/io.inc"
 .include "include/scan_ops.inc"
 
@@ -777,7 +777,7 @@ asff_mem_access_width:
     jmp   .Lmaw_1
 .Lmaw_suffix:
     leaq  asff_saf_mnem(%rip), %rdi
-    call  std_strlen
+    call  mem_strlen
     testq %rax, %rax
     jz    .Lmaw_1
     leaq  asff_saf_mnem(%rip), %rcx
@@ -2824,7 +2824,7 @@ asff_mem_check_insn:
     movq  $0, mem_stack_ptr_slots(%rip)
     # Determine element size from last char of op1 (b=1, w=2, l=4, q=8)
     leaq  asff_saf_op1(%rip), %rdi
-    call  std_strlen
+    call  mem_strlen
     movq  $1, %r14            # r14 = elem_size
     testq %rax, %rax
     jz    .Lmci_done

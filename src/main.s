@@ -2,7 +2,6 @@
 # Powered by: std, clasm, toml
 
 .include "std/syscall.inc"
-.include "std/mem.inc"
 .include "std/io.inc"
 .include "clasm/args.inc"
 .include "clasm/ansi.inc"
