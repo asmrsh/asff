@@ -11,6 +11,22 @@
 .include "std/io.inc"
 .include "include/scan_ops.inc"
 
+# Check a parsed operand and set ZF from the predicate result.
+.macro fx_test_operand operand, predicate
+    leaq  \operand(%rip), %rdi
+    call  \predicate
+    testl %eax, %eax
+.endm
+
+# Select the test mnemonic when cmp uses zero and a register of the right width.
+.macro fx_cmp_zero_replacement register_check, mnemonic
+    fx_test_operand fx_op1, asff_perf_is_imm_zero
+    jz    .Lfx_emit_orig
+    fx_test_operand fx_op2, \register_check
+    jz    .Lfx_emit_orig
+    leaq  \mnemonic(%rip), %rbx
+.endm
+
 .section .rodata
 fx_noqa1:     .asciz "asff: allow"
 fx_noqa2:     .asciz "noqa"
@@ -668,9 +684,7 @@ asff_fix_file_with_capacity:
     scan_test_pair mem_streq, fx_mnem, fx_movl
     jz    .Lfx_p002
 .Lfx_p001_chk:
-    leaq  fx_op1(%rip), %rdi
-    call  asff_perf_is_imm_zero
-    testl %eax, %eax
+    fx_test_operand fx_op1, asff_perf_is_imm_zero
     jz    .Lfx_p003
     leaq  fx_op2(%rip), %rdi
     call  asff_perf_reg_to_32
@@ -702,9 +716,7 @@ asff_fix_file_with_capacity:
 .Lfx_p003:
     scan_test_pair mem_streq, fx_mnem, fx_movq
     jz    .Lfx_emit_orig
-    leaq  fx_op1(%rip), %rdi
-    call  asff_perf_is_gpr64
-    testl %eax, %eax
+    fx_test_operand fx_op1, asff_perf_is_gpr64
     jz    .Lfx_emit_orig
     scan_test_pair mem_streq, fx_op1, fx_op2
     jz    .Lfx_emit_orig
@@ -723,48 +735,16 @@ asff_fix_file_with_capacity:
     scan_test_pair mem_streq, fx_mnem, fx_cmpb
     jz    .Lfx_p004
     # cmpb
-    leaq  fx_op1(%rip), %rdi
-    call  asff_perf_is_imm_zero
-    testl %eax, %eax
-    jz    .Lfx_emit_orig
-    leaq  fx_op2(%rip), %rdi
-    call  asff_perf_is_gpr8
-    testl %eax, %eax
-    jz    .Lfx_emit_orig
-    leaq  fx_testb_sp(%rip), %rbx
+    fx_cmp_zero_replacement asff_perf_is_gpr8, fx_testb_sp
     jmp   .Lfx_p002_emit
 .Lfx_p002_w:
-    leaq  fx_op1(%rip), %rdi
-    call  asff_perf_is_imm_zero
-    testl %eax, %eax
-    jz    .Lfx_emit_orig
-    leaq  fx_op2(%rip), %rdi
-    call  asff_perf_is_gpr16
-    testl %eax, %eax
-    jz    .Lfx_emit_orig
-    leaq  fx_testw_sp(%rip), %rbx
+    fx_cmp_zero_replacement asff_perf_is_gpr16, fx_testw_sp
     jmp   .Lfx_p002_emit
 .Lfx_p002_l:
-    leaq  fx_op1(%rip), %rdi
-    call  asff_perf_is_imm_zero
-    testl %eax, %eax
-    jz    .Lfx_emit_orig
-    leaq  fx_op2(%rip), %rdi
-    call  asff_perf_is_gpr32
-    testl %eax, %eax
-    jz    .Lfx_emit_orig
-    leaq  fx_testl_sp(%rip), %rbx
+    fx_cmp_zero_replacement asff_perf_is_gpr32, fx_testl_sp
     jmp   .Lfx_p002_emit
 .Lfx_p002_q:
-    leaq  fx_op1(%rip), %rdi
-    call  asff_perf_is_imm_zero
-    testl %eax, %eax
-    jz    .Lfx_emit_orig
-    leaq  fx_op2(%rip), %rdi
-    call  asff_perf_is_gpr64
-    testl %eax, %eax
-    jz    .Lfx_emit_orig
-    leaq  fx_testq_sp(%rip), %rbx
+    fx_cmp_zero_replacement asff_perf_is_gpr64, fx_testq_sp
 .Lfx_p002_emit:
     leaq  fx_line_buf(%rip), %rdi
     movq  fx_indent_len(%rip), %rsi
@@ -796,13 +776,9 @@ asff_fix_file_with_capacity:
     scan_test_pair mem_streq, fx_mnem, fx_sarq
     jz    .Lfx_p005
 .Lfx_p004_chk:
-    leaq  fx_op1(%rip), %rdi
-    call  asff_perf_is_imm_zero
-    testl %eax, %eax
+    fx_test_operand fx_op1, asff_perf_is_imm_zero
     jz    .Lfx_emit_orig
-    leaq  fx_op2(%rip), %rdi
-    call  asff_perf_is_gpr64
-    testl %eax, %eax
+    fx_test_operand fx_op2, asff_perf_is_gpr64
     jz    .Lfx_emit_orig
     movq  %r13, %rdi
     movq  %r15, %rsi
@@ -820,9 +796,7 @@ asff_fix_file_with_capacity:
     scan_test_pair mem_streq, fx_mnem, fx_imull
     jz    .Lfx_p007
     # imull
-    leaq  fx_op2(%rip), %rdi
-    call  asff_perf_is_gpr32
-    testl %eax, %eax
+    fx_test_operand fx_op2, asff_perf_is_gpr32
     jz    .Lfx_emit_orig
     leaq  fx_op1(%rip), %rdi
     movq  $30, %rsi
@@ -833,9 +807,7 @@ asff_fix_file_with_capacity:
     leaq  fx_shll_sp(%rip), %rbx
     jmp   .Lfx_p005_emit
 .Lfx_p005_q:
-    leaq  fx_op2(%rip), %rdi
-    call  asff_perf_is_gpr64
-    testl %eax, %eax
+    fx_test_operand fx_op2, asff_perf_is_gpr64
     jz    .Lfx_emit_orig
     leaq  fx_op1(%rip), %rdi
     movq  $62, %rsi
@@ -877,9 +849,7 @@ asff_fix_file_with_capacity:
     call  asff_perf_extract_zero_lea_base
     testl %eax, %eax
     jz    .Lfx_emit_orig
-    leaq  fx_op2(%rip), %rdi
-    call  asff_perf_is_gpr64
-    testl %eax, %eax
+    fx_test_operand fx_op2, asff_perf_is_gpr64
     jz    .Lfx_emit_orig
     scan_test_pair mem_streq, fx_base_buf, fx_op2
     jz    .Lfx_p007_mov
