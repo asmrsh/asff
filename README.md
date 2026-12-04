@@ -96,6 +96,8 @@ ASFF applies the same instruction checks to each destination of
 `gas_clear_qwords` as to an individual `movq $0, destination`.
 It also checks `gas_save_args` as a sequence of SysV argument register copies
 in the order the macro executes them.
+Both spellings of the gas-macros COMDAT helpers track the generated text or
+read-only section for instruction and memory diagnostics.
 
 ## Build & Adversarial Tests
 

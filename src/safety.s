@@ -86,6 +86,8 @@ s_gas_push: .asciz "gas_push"
 s_gas_pop:  .asciz "gas_pop"
 s_gas_clear_qwords: .asciz "gas_clear_qwords"
 s_gas_save_args: .asciz "gas_save_args"
+s_gas_comdat: .asciz "gas_comdat"
+s_gas_rodata_comdat: .asciz "gas_rodata_comdat"
 .equ GAS_ARG_COUNT, 6
 gas_arg_names: .ascii "first\0\0\0second\0\0third\0\0\0fourth\0\0fifth\0\0\0sixth\0\0\0"
 gas_arg_sources: .ascii "%rdi%rsi%rdx%rcx%r8\0%r9\0"
@@ -1932,6 +1934,10 @@ asff_safety_check_file:
     call  std_strcpy
     call  asff_split_insn
 .Lp2_prefix_done:
+    leaq  saf_mnem(%rip), %rdi
+    call  asff_comdat_kind
+    testl %eax, %eax
+    jnz   .Lp2_comdat_section
 
     # ---- Directives (start with '.') ----
     cmpb  $'.', saf_mnem(%rip)
@@ -1968,6 +1974,7 @@ asff_safety_check_file:
     leaq  saf_op1(%rip), %rdi
     leaq  s_dottext(%rip), %rsi
     call  asff_scan_starts_with
+.Lp2_set_section:
     movq  %rax, saf_in_text(%rip)
     movq  $0, saf_in_func(%rip)
     movq  $1, saf_last_term(%rip)
@@ -2002,6 +2009,14 @@ asff_safety_check_file:
     leaq  msg_s007(%rip), %rdi
     call  asff_saf_err
     jmp   .Lp2_next_stmt
+.Lp2_comdat_section:
+    movl  %eax, %r13d
+    call  asff_cpuid_finish
+    movq  $0, saf_cpuid_reg(%rip)
+    xorl  %eax, %eax
+    cmpl  $1, %r13d
+    sete  %al
+    jmp   .Lp2_set_section
 43:
     # .cfi_startproc / .cfi_endproc: explicit compiler function boundaries
     leaq  saf_mnem(%rip), %rdi
@@ -3168,4 +3183,37 @@ asff_saf_macro_operand:
     jmp   .Lmacro_operand_read
 .Lmacro_operand_done:
     movb  $0, (%rdi,%rcx)
+    ret
+
+# rdi = mnemonic or cleaned source. Return 1 for text, 2 for rodata.
+# Both public spellings expand to the same section directives.
+.globl asff_comdat_kind
+asff_comdat_kind:
+    cmpb  $'.', (%rdi)
+    jne   .Lcomdat_prefix
+    incq  %rdi
+.Lcomdat_prefix:
+    cmpl  $0x5f736167, (%rdi)         # gas_
+    jne   .Lcomdat_unknown
+    pushq %rdi
+    scan_prefix s_gas_comdat
+    popq  %rdi
+    jz    .Lcomdat_rodata
+    movzbl 10(%rdi), %ecx
+    movl  $1, %eax
+    jmp   .Lcomdat_boundary
+.Lcomdat_rodata:
+    pushq %rdi
+    scan_prefix s_gas_rodata_comdat
+    popq  %rdi
+    jz    .Lcomdat_unknown
+    movzbl 17(%rdi), %ecx
+    movl  $2, %eax
+.Lcomdat_boundary:
+    testl %ecx, %ecx
+    jz    .Lcomdat_done
+    gas_je_space_tab l, %ecx, .Lcomdat_done
+.Lcomdat_unknown:
+    xorl  %eax, %eax
+.Lcomdat_done:
     ret

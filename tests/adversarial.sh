@@ -196,6 +196,26 @@ sed 's/rcx, r8,, r10, r11, rax/third = r10, first = rax, second = r8/' \
     "$TMP/save-args.s" > "$TMP/save-args-omit-fourth.s"
 expect_clean "save-args-no-read-for-omitted-fourth" "$TMP/save-args-omit-fourth.s"
 
+cat > "$TMP/comdat.s" <<'EOF'
+.include "gas-macros/elf.inc"
+.data
+.gas_rodata_comdat comdat_const
+comdat_const: .quad 1
+.data
+.gas_comdat asff_comdat_test
+.globl asff_comdat_test
+asff_comdat_test:
+    movq $0, comdat_const(%rip)
+    movq $1, %r12
+    ret
+EOF
+expect_rule "comdat-rodata-remains-readonly" "M003" "$TMP/comdat.s"
+expect_rule "comdat-text-restarts-function-checks" "S002" "$TMP/comdat.s"
+sed -e 's/^\.gas_rodata_comdat /gas_rodata_comdat /' -e 's/^\.gas_comdat /gas_comdat /' \
+    "$TMP/comdat.s" > "$TMP/comdat-alias.s"
+expect_rule "comdat-rodata-alias-remains-readonly" "M003" "$TMP/comdat-alias.s" --no-asm
+expect_rule "comdat-text-alias-restarts-function-checks" "S002" "$TMP/comdat-alias.s" --no-asm
+
 # T05: Sneaky 32-bit/8-bit subregister clobber of callee-saved reg (%r12d / %bl)
 cat > "$TMP/t05.s" <<'EOF'
 .text

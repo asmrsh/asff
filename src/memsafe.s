@@ -2175,6 +2175,15 @@ asff_mem_pass1_line:
     jmp   .Lmp1_done
 
 20:
+    movq  %r12, %rdi
+    call  asff_comdat_kind
+    testl %eax, %eax
+    jz    .Lmp1_label
+    decq  %rax                       # 0 = .text, 1 = .rodata
+    movq  %rax, mem_p1_sec(%rip)
+    movq  $-1, mem_p1_cur(%rip)
+    jmp   .Lmp1_done
+.Lmp1_label:
     # 2) Check for label at start of line (`sym:` with no space before `:`)
     xorq  %rdx, %rdx
 21:
