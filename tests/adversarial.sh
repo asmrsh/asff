@@ -196,6 +196,38 @@ sed 's/rcx, r8,, r10, r11, rax/third = r10, first = rax, second = r8/' \
     "$TMP/save-args.s" > "$TMP/save-args-omit-fourth.s"
 expect_clean "save-args-no-read-for-omitted-fourth" "$TMP/save-args-omit-fourth.s"
 
+cat > "$TMP/space-tab-branch.s" <<'EOF'
+.macro gas_space_tab_branch width, value, space, other
+    cmp\width\() $' ', \value
+    je \space
+    cmp\width\() $'\t', \value
+    jne \other
+.endm
+.text
+.globl asff_space_tab_branch
+asff_space_tab_branch:
+    subq $16, %rsp
+    gas_space_tab_branch other=2f, width=b, space=1f, value=%dil
+    addq $16, %rsp
+    ret
+1:
+    addq $16, %rsp
+    ret
+2:
+    addq $16, %rsp
+    ret
+EOF
+expect_clean "space-tab-branch-balanced-keyword-targets" "$TMP/space-tab-branch.s"
+sed '/^1:$/ {n; d;}' "$TMP/space-tab-branch.s" > "$TMP/space-tab-space-leak.s"
+expect_rule "space-tab-branch-space-stack-leak" "S001" "$TMP/space-tab-space-leak.s"
+sed '/^2:$/ {n; d;}' "$TMP/space-tab-branch.s" > "$TMP/space-tab-other-leak.s"
+expect_rule "space-tab-branch-other-stack-leak" "S001" "$TMP/space-tab-other-leak.s"
+sed 's/other=2f/other=.Lmissing/' "$TMP/space-tab-branch.s" > "$TMP/space-tab-missing.s"
+expect_rule "space-tab-branch-missing-local-target" "S010" "$TMP/space-tab-missing.s" --no-asm
+sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/value=%dil/value=%cl/' \
+    "$TMP/space-tab-branch.s" > "$TMP/space-tab-taint.s"
+expect_rule "space-tab-branch-tainted-comparison" "S004" "$TMP/space-tab-taint.s"
+
 cat > "$TMP/comdat.s" <<'EOF'
 .include "gas-macros/elf.inc"
 .data
