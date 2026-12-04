@@ -24,173 +24,59 @@ msg_p006: .asciz ": \033[33mP006\033[0m slow legacy/microcoded instruction (`loo
 msg_p007: .asciz ": \033[33mP007\033[0m zero-offset `leaq (%reg), %dst` — use `movq` (0-cycle mov-elimination)\n"
 msg_p008: .asciz ": \033[33mP008\033[0m redundant `jmp` to immediately following label\n"
 
-p_movq:   .asciz "movq"
-p_movl:   .asciz "movl"
-p_cmpq:   .asciz "cmpq"
-p_cmpl:   .asciz "cmpl"
-p_cmpw:   .asciz "cmpw"
-p_cmpb:   .asciz "cmpb"
-p_addq:   .asciz "addq"
-p_subq:   .asciz "subq"
-p_shlq:   .asciz "shlq"
-p_shrq:   .asciz "shrq"
-p_salq:   .asciz "salq"
-p_sarq:   .asciz "sarq"
-p_imulq:  .asciz "imulq"
-p_imull:  .asciz "imull"
-p_leaq:   .asciz "leaq"
-p_jmp:    .asciz "jmp"
-p_loop:   .asciz "loop"
-p_loope:  .asciz "loope"
-p_loopne: .asciz "loopne"
-p_loopz:  .asciz "loopz"
-p_loopnz: .asciz "loopnz"
-p_enter:  .asciz "enter"
-p_jrcxz:  .asciz "jrcxz"
-p_jecxz:  .asciz "jecxz"
-p_xchg:   .asciz "xchg"
-p_xchgq:  .asciz "xchgq"
-p_xchgl:  .asciz "xchgl"
-p_xchgw:  .asciz "xchgw"
-p_xchgb:  .asciz "xchgb"
+.irp mnemonic, movq, movl, cmpq, cmpl, cmpw, cmpb, addq, subq, shlq, shrq, salq, sarq, imulq, imull, leaq, jmp
+p_\mnemonic: .asciz "\mnemonic"
+.endr
+
+.irp mnemonic, loop, loope, loopne, loopz, loopnz, enter, jrcxz, jecxz, xchg, xchgq, xchgl, xchgw, xchgb
+p_\mnemonic: .asciz "\mnemonic"
+.endr
 
 # Flag-liveness classifier prefixes/mnemonics
-p_ret:     .asciz "ret"
-p_call:    .asciz "call"
-p_syscall: .asciz "syscall"
-p_ud2:     .asciz "ud2"
-p_cmov:    .asciz "cmov"
-p_fcmov:   .asciz "fcmov"
-p_set:     .asciz "set"
-p_adc:     .asciz "adc"
-p_adox:    .asciz "adox"
-p_sbb:     .asciz "sbb"
-p_rcl:     .asciz "rcl"
-p_rcr:     .asciz "rcr"
-p_pushf:   .asciz "pushf"
-p_lahf:    .asciz "lahf"
+.irp mnemonic, ret, call, syscall, ud2, cmov, fcmov, set, adc, adox, sbb, rcl, rcr, pushf, lahf
+p_\mnemonic: .asciz "\mnemonic"
+.endr
+
 p_cfi:     .asciz ".cfi_"
 p_loc:     .asciz ".loc"
 p_p2align: .asciz ".p2align"
 p_align:   .asciz ".align"
 
-p_cmp:     .asciz "cmp"
-p_test:    .asciz "test"
-p_xor:     .asciz "xor"
-p_and:     .asciz "and"
-p_or:      .asciz "or"
-p_add:     .asciz "add"
-p_sub:     .asciz "sub"
-p_neg:     .asciz "neg"
+.irp mnemonic, cmp, test, xor, and, or, add, sub, neg
+p_\mnemonic: .asciz "\mnemonic"
+.endr
 
 # 64-bit GPR table (excluding %rsp for zero-idiom)
-pr_rax:  .asciz "%rax"
-pr_rbx:  .asciz "%rbx"
-pr_rcx:  .asciz "%rcx"
-pr_rdx:  .asciz "%rdx"
-pr_rsi:  .asciz "%rsi"
-pr_rdi:  .asciz "%rdi"
-pr_rbp:  .asciz "%rbp"
-pr_rsp:  .asciz "%rsp"
-pr_r8:   .asciz "%r8"
-pr_r9:   .asciz "%r9"
-pr_r10:  .asciz "%r10"
-pr_r11:  .asciz "%r11"
-pr_r12:  .asciz "%r12"
-pr_r13:  .asciz "%r13"
-pr_r14:  .asciz "%r14"
-pr_r15:  .asciz "%r15"
+.irp reg, rax, rbx, rcx, rdx, rsi, rdi, rbp, rsp, r8, r9, r10, r11, r12, r13, r14, r15
+pr_\reg: .asciz "%\reg"
+.endr
 
 # 32-bit GPR table
-pr_eax:  .asciz "%eax"
-pr_ebx:  .asciz "%ebx"
-pr_ecx:  .asciz "%ecx"
-pr_edx:  .asciz "%edx"
-pr_esi:  .asciz "%esi"
-pr_edi:  .asciz "%edi"
-pr_ebp:  .asciz "%ebp"
-pr_esp:  .asciz "%esp"
-pr_r8d:  .asciz "%r8d"
-pr_r9d:  .asciz "%r9d"
-pr_r10d: .asciz "%r10d"
-pr_r11d: .asciz "%r11d"
-pr_r12d: .asciz "%r12d"
-pr_r13d: .asciz "%r13d"
-pr_r14d: .asciz "%r14d"
-pr_r15d: .asciz "%r15d"
+.irp reg, eax, ebx, ecx, edx, esi, edi, ebp, esp, r8d, r9d, r10d, r11d, r12d, r13d, r14d, r15d
+pr_\reg: .asciz "%\reg"
+.endr
 
 # 16-bit & 8-bit GPRs (for P002 cmpw/cmpb $0, %reg)
-pr_ax:   .asciz "%ax"
-pr_bx:   .asciz "%bx"
-pr_cx:   .asciz "%cx"
-pr_dx:   .asciz "%dx"
-pr_si:   .asciz "%si"
-pr_di:   .asciz "%di"
-pr_bp:   .asciz "%bp"
-pr_sp:   .asciz "%sp"
-pr_r8w:  .asciz "%r8w"
-pr_r9w:  .asciz "%r9w"
-pr_r10w: .asciz "%r10w"
-pr_r11w: .asciz "%r11w"
-pr_r12w: .asciz "%r12w"
-pr_r13w: .asciz "%r13w"
-pr_r14w: .asciz "%r14w"
-pr_r15w: .asciz "%r15w"
+.irp reg, ax, bx, cx, dx, si, di, bp, sp, r8w, r9w, r10w, r11w, r12w, r13w, r14w, r15w
+pr_\reg: .asciz "%\reg"
+.endr
 
-pr_al:   .asciz "%al"
-pr_ah:   .asciz "%ah"
-pr_bl:   .asciz "%bl"
-pr_bh:   .asciz "%bh"
-pr_cl:   .asciz "%cl"
-pr_ch:   .asciz "%ch"
-pr_dl:   .asciz "%dl"
-pr_dh:   .asciz "%dh"
-pr_sil:  .asciz "%sil"
-pr_dil:  .asciz "%dil"
-pr_bpl:  .asciz "%bpl"
-pr_spl:  .asciz "%spl"
-pr_r8b:  .asciz "%r8b"
-pr_r9b:  .asciz "%r9b"
-pr_r10b: .asciz "%r10b"
-pr_r11b: .asciz "%r11b"
-pr_r12b: .asciz "%r12b"
-pr_r13b: .asciz "%r13b"
-pr_r14b: .asciz "%r14b"
-pr_r15b: .asciz "%r15b"
+.irp reg, al, ah, bl, bh, cl, ch, dl, dh, sil, dil, bpl, spl, r8b, r9b, r10b, r11b, r12b, r13b, r14b, r15b
+pr_\reg: .asciz "%\reg"
+.endr
 
 .align 8
 # Pairs of (src_reg, dst_reg32) for P001 zero-idiom (30 entries, NULL-terminated)
 perf_z32_tbl:
-    .quad pr_rax,  pr_eax
-    .quad pr_rbx,  pr_ebx
-    .quad pr_rcx,  pr_ecx
-    .quad pr_rdx,  pr_edx
-    .quad pr_rsi,  pr_esi
-    .quad pr_rdi,  pr_edi
-    .quad pr_rbp,  pr_ebp
-    .quad pr_r8,   pr_r8d
-    .quad pr_r9,   pr_r9d
-    .quad pr_r10,  pr_r10d
-    .quad pr_r11,  pr_r11d
-    .quad pr_r12,  pr_r12d
-    .quad pr_r13,  pr_r13d
-    .quad pr_r14,  pr_r14d
-    .quad pr_r15,  pr_r15d
-    .quad pr_eax,  pr_eax
-    .quad pr_ebx,  pr_ebx
-    .quad pr_ecx,  pr_ecx
-    .quad pr_edx,  pr_edx
-    .quad pr_esi,  pr_esi
-    .quad pr_edi,  pr_edi
-    .quad pr_ebp,  pr_ebp
-    .quad pr_r8d,  pr_r8d
-    .quad pr_r9d,  pr_r9d
-    .quad pr_r10d, pr_r10d
-    .quad pr_r11d, pr_r11d
-    .quad pr_r12d, pr_r12d
-    .quad pr_r13d, pr_r13d
-    .quad pr_r14d, pr_r14d
-    .quad pr_r15d, pr_r15d
+    .irp stem, ax, bx, cx, dx, si, di, bp
+        .quad pr_r\stem, pr_e\stem
+    .endr
+    .irp reg, r8, r9, r10, r11, r12, r13, r14, r15
+        .quad pr_\reg, pr_\reg\()d
+    .endr
+    .irp reg, eax, ebx, ecx, edx, esi, edi, ebp, r8d, r9d, r10d, r11d, r12d, r13d, r14d, r15d
+        .quad pr_\reg, pr_\reg
+    .endr
     .quad 0, 0
 
 perf_gpr64_tbl:
