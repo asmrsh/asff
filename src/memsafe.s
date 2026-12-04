@@ -13,6 +13,7 @@
 #   M011  In-place pointer truncation or address formed from a narrowed pointer copy
 #   M012  Runtime W^X violation (`mmap`/`mprotect` with `PROT_WRITE | PROT_EXEC`)
 
+.include "asmr-reuse/gas-macros/gas_je_cases.inc"
 .include "asmr-reuse/gas-macros/gas_test_js.inc"
 .include "asmr-reuse/gas-macros/gas_test_jnz.inc"
 .include "asmr-reuse/gas-macros/gas_test_jz.inc"
@@ -570,10 +571,7 @@ asff_mem_parse_op:
 asff_mem_rsp_displacement:
     movq  %rdi, %rsi
 .Lrsp_disp_scan:
-    cmpb  $0, (%rsi)
-    je    .Lrsp_disp_fail
-    cmpb  $'(', (%rsi)
-    je    .Lrsp_disp_suffix
+    gas_je_cases b, (%rsi), $0, .Lrsp_disp_fail, $'(', .Lrsp_disp_suffix
     incq  %rsi
     jmp   .Lrsp_disp_scan
 .Lrsp_disp_suffix:
@@ -700,12 +698,7 @@ asff_mem_access_width:
     gas_test_jz q, %rax, .Lmaw_1
     leaq  asff_saf_mnem(%rip), %rcx
     movzbl -1(%rcx,%rax,1), %eax
-    cmpl  $'q', %eax
-    je    .Lmaw_8
-    cmpl  $'l', %eax
-    je    .Lmaw_4
-    cmpl  $'w', %eax
-    je    .Lmaw_2
+    gas_je_cases l, %eax, $'q', .Lmaw_8, $'l', .Lmaw_4, $'w', .Lmaw_2
 .Lmaw_1:
     movl  $1, %eax
     gas_pop rbx
@@ -985,10 +978,7 @@ asff_mem_check_deref:
 
 45:
     # 6) M009: Bounded pointer OOB (base != %rbp, %rsp and no index reg)
-    cmpq  $6, %rcx
-    je    50f
-    cmpq  $7, %rcx
-    je    60f
+    gas_je_cases q, %rcx, $6, 50f, $7, 60f
     cmpq  $-1, mem_op_idx(%rip)
     jne   .Lmcd_done
     leaq  mem_reg_cap(%rip), %rax
@@ -1232,12 +1222,7 @@ asff_mem_copy_next_line:
     cmpq  %rsi, %rdx
     jae   .Lcopy_read_parse
     movzbl (%rdx), %eax
-    cmpb  $'\n', %al
-    je    .Lcopy_read_parse
-    cmpb  $'#', %al
-    je    .Lcopy_read_comment
-    cmpb  $';', %al
-    je    .Lcopy_read_fail
+    gas_je_cases b, %al, $'\n', .Lcopy_read_parse, $'#', .Lcopy_read_comment, $';', .Lcopy_read_fail
     cmpb  $'\r', %al
     je    .Lcopy_read_comment
     cmpq  $510, %rcx
@@ -1633,10 +1618,7 @@ asff_mem_local_byte_copy:
     jne   .Llocal_copy_no
     movq  mem_op_base(%rip), %rcx
     gas_test_js q, %rcx, .Llocal_copy_no
-    cmpq  $6, %rcx
-    je    .Llocal_copy_no
-    cmpq  $7, %rcx
-    je    .Llocal_copy_stack
+    gas_je_cases q, %rcx, $6, .Llocal_copy_no, $7, .Llocal_copy_stack
     cmpq  %r14, %rcx
     je    .Llocal_copy_no
     btl   %ecx, %ebx
@@ -1721,10 +1703,7 @@ asff_mem_stack_ptr_store:
     gas_push rbx
     movq  mem_op_base(%rip), %rcx
     gas_test_js q, %rcx, .Lspstore_done
-    cmpq  $7, %rcx
-    je    .Lspstore_rsp
-    cmpq  $6, %rcx
-    je    .Lspstore_clear
+    gas_je_cases q, %rcx, $7, .Lspstore_rsp, $6, .Lspstore_clear
     btq   %rcx, mem_stack_ptr_mask(%rip)
     jc    .Lspstore_clear
     jmp   .Lspstore_done

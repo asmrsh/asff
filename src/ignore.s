@@ -1,6 +1,7 @@
 # src/ignore.s — Pure x86_64 `.gitignore` + Regex file matcher for asff
 # Zero libc, zero heap allocation, SysV AMD64 ABI compliant.
 
+.include "asmr-reuse/gas-macros/gas_je_cases.inc"
 .include "asmr-reuse/gas-macros/gas_test_jnz.inc"
 .include "asmr-reuse/gas-macros/gas_test_jz.inc"
 .include "gas-macros/stack.inc"
@@ -687,12 +688,7 @@ asff_rx_here:
     cmpq  %r13, %r15
     jge   .Lrxh_plain
     movzbl (%r15), %eax
-    cmpl  $'*', %eax
-    je    .Lrxh_star
-    cmpl  $'+', %eax
-    je    .Lrxh_plus
-    cmpl  $'?', %eax
-    je    .Lrxh_quest
+    gas_je_cases l, %eax, $'*', .Lrxh_star, $'+', .Lrxh_plus, $'?', .Lrxh_quest
 
 .Lrxh_plain:
     movq  %r12, %rdi
