@@ -302,6 +302,31 @@ cat > "$TMP/t20.s" <<'EOF'
 EOF
 expect_rule "T20-extra-endm" "S012" "$TMP/t20.s" "--no-asm"
 
+# Optional GAS macro operands use blank/non-blank conditionals.
+cat > "$TMP/t20-optional.s" <<'EOF'
+.text
+.macro optional_register dst=
+    .ifb \dst
+        nop
+    .endif
+    .ifnb \dst
+        movq %rdi, %\dst
+    .endif
+.endm
+optional_register
+optional_register r12
+EOF
+expect_clean "T20-balanced-ifb-ifnb" "$TMP/t20-optional.s"
+
+cat > "$TMP/t20-unclosed-ifnb.s" <<'EOF'
+.text
+.macro optional_register dst=
+    .ifnb \dst
+        movq %rdi, %\dst
+.endm
+EOF
+expect_rule "T20-unclosed-ifnb" "S012" "$TMP/t20-unclosed-ifnb.s" "--no-asm"
+
 # T21: Invalid register width / encoding (A001 via `as --fatal-warnings`)
 cat > "$TMP/t21.s" <<'EOF'
 .text

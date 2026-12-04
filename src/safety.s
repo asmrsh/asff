@@ -49,6 +49,8 @@ s_dottext:  .asciz ".text"
 s_if:       .asciz ".if"
 s_ifdef:    .asciz ".ifdef"
 s_ifndef:   .asciz ".ifndef"
+s_ifb:      .asciz ".ifb"
+s_ifnb:     .asciz ".ifnb"
 s_endif:    .asciz ".endif"
 s_macro:    .asciz ".macro"
 s_endm:     .asciz ".endm"
@@ -2060,7 +2062,7 @@ asff_safety_check_file:
     movq  $0, saf_probe_cfi(%rip)
     jmp   .Lp2_next_stmt
 .Lp2_after_probe:
-    # S012: .if / .ifdef / .ifndef / .endif / .macro / .endm
+    # S012: balance conditional and macro directives.
     leaq  saf_mnem(%rip), %rdi
     scan_test s_if
     jnz   431f
@@ -2069,6 +2071,12 @@ asff_safety_check_file:
     jnz   431f
     leaq  saf_mnem(%rip), %rdi
     scan_test s_ifndef
+    jnz   431f
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_ifb
+    jnz   431f
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_ifnb
     jz    432f
 431:
     incq  saf_if_depth(%rip)
