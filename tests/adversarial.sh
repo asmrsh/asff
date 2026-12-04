@@ -68,6 +68,21 @@ expect_rule "global-list-checks-last-function" "S001" "$TMP/global-list.s"
 sed '/pushq/d' "$TMP/global-list.s" > "$TMP/global-list-clean.s"
 expect_clean "global-list-balanced-functions" "$TMP/global-list-clean.s"
 
+cat > "$TMP/std-exit.s" <<'EOF'
+.text
+.globl _start
+_start:
+    call test_exit_code
+    std_exit code=$0
+test_exit_code:
+    xorl %eax, %eax
+    ret
+EOF
+expect_clean "std-exit-before-local-function" "$TMP/std-exit.s" --no-asm
+sed 's/call test_exit_code/movq $39, %rax; syscall/; s/code=\$0/code=%rcx/' \
+    "$TMP/std-exit.s" > "$TMP/std-exit-tainted.s"
+expect_rule "std-exit-checks-status-read" "S004" "$TMP/std-exit-tainted.s" --no-asm
+
 # T02: Stack sub/add mismatch (subq $32 vs addq $24)
 cat > "$TMP/t02.s" <<'EOF'
 .text

@@ -70,6 +70,7 @@ s_start:    .asciz "_start"
 s_\name: .asciz "\name"
 .endr
 s_gas_clear_qwords: .asciz "gas_clear_qwords"
+s_std_exit: .asciz "std_exit"
 .irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
 s_\name: .asciz "\name"
 .endr
@@ -82,13 +83,17 @@ gas_call_names: .ascii "address\0callee\0\0"
 gas_index_names: .ascii "table\0\0\0shift\0\0\0index\0\0\0result\0\0"
 gas_index_copy_names: .ascii "table\0\0\0shift\0\0\0index\0\0\0scratch\0result\0\0"
 gas_inc_jae_names: .ascii "cursor\0\0limit\0\0\0target\0\0"
-s_no_operand: .byte 0
-.equ GAS_NO_OPERAND, 255
-# Each step contains an opcode, two argument slots, and a final-step marker.
+std_exit_names: .ascii "code\0\0\0\0"
+.equ GAS_NO_OPERAND, GAS_ARG_COUNT
+.equ GAS_EXIT_NR, GAS_ARG_COUNT + 1
+.equ GAS_RAX, GAS_ARG_COUNT + 2
+.equ GAS_RDI, GAS_ARG_COUNT + 3
+gas_fixed_operands: .ascii "\0\0\0\0\0", "$60\0\0", "%rax\0", "%rdi\0"
+# Each step contains an eight-byte opcode, operand slots and a final-step marker.
 .macro macro_step opcode, source, destination, last=0
 .Lmacro_step\@:
     .ascii "\opcode"
-    .org .Lmacro_step\@ + 4
+    .org .Lmacro_step\@ + 8
     .byte \source, \destination, \last, 0
 .endm
 gas_index_steps:
@@ -104,6 +109,10 @@ gas_inc_jae_steps:
     macro_step incq, 0, GAS_NO_OPERAND
     macro_step cmpq, 1, 0
     macro_step jae, 2, GAS_NO_OPERAND, 1
+std_exit_steps:
+    macro_step movq, GAS_EXIT_NR, GAS_RAX
+    macro_step movq, 0, GAS_RDI
+    macro_step syscall, GAS_NO_OPERAND, GAS_NO_OPERAND, 1
 .purgem macro_step
 str_branch_names: .ascii "input\0\0\0target\0\0aliases\0"
 s_rip_address: .asciz "(%rip)"
@@ -2028,6 +2037,12 @@ asff_safety_check_file:
 
     movq  $1, saf_func_has_insn(%rip)
 
+    cmpl  $0x5f647473, saf_mnem(%rip)  # "std_"
+    jne   .Lp2_scan_aliases
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_std_exit
+    jnz   .Lp2_std_exit
+.Lp2_scan_aliases:
     gas_je_any l, saf_mnem(%rip), .Lp2_try_space_tab, $0x6e616373  # scan
     gas_je_any l, saf_mnem(%rip), .Lp2_try_str_branch, $0x6e617262  # bran
     cmpl  $0x5f736167, saf_mnem(%rip)  # "gas_"
@@ -2202,6 +2217,17 @@ asff_safety_check_file:
     scan_copy_text saf_op2, saf_macro_args
     jmp   .Lp2_plain_insn
 
+.Lp2_std_exit:
+    leaq  saf_line_buf+8(%rip), %rsi
+    leaq  std_exit_names(%rip), %rdi
+    movl  $1, %edx
+    call  asff_saf_read_macro_args
+    movq  saf_args_pending(%rip), %rax
+    clear_qwords saf_args_pending
+    cmpq  $1, %rax
+    jne   .Lp2_next_stmt
+    leaq  std_exit_steps(%rip), %rdx
+    jmp   .Lp2_macro_start
 .Lp2_inc_jae:
     leaq  gas_inc_jae_steps(%rip), %rdx
     jmp   .Lp2_macro_start
@@ -2235,12 +2261,10 @@ asff_safety_check_file:
     movq  %rdx, saf_macro_step(%rip)
 .Lp2_macro_step:
     movq  saf_macro_step(%rip), %rdx
-    movl  (%rdx), %eax
+    movq  (%rdx), %rax
     movq  %rax, saf_mnem(%rip)
-    movzbl 4(%rdx), %eax
-    imulq $GAS_ARG_SLOT, %rax, %rax
-    leaq  saf_macro_args(%rip), %rsi
-    addq  %rax, %rsi
+    movzbl 8(%rdx), %eax
+    call  asff_saf_step_operand
     gas_call_addr saf_op1, mem_strcpy
     # The table operand becomes a RIP-relative memory expression for leaq.
     cmpl  $0x7161656c, saf_mnem(%rip)
@@ -2251,16 +2275,11 @@ asff_safety_check_file:
     scan_append_text s_rip_address
 .Lp2_macro_dst:
     movq  saf_macro_step(%rip), %rdx
-    movzbl 5(%rdx), %ecx
-    imulq $GAS_ARG_SLOT, %rcx, %rax
-    leaq  saf_macro_args(%rip), %rsi
-    addq  %rax, %rsi
-    leaq  s_no_operand(%rip), %rax
-    cmpb  $GAS_NO_OPERAND, %cl
-    cmoveq %rax, %rsi
+    movzbl 9(%rdx), %eax
+    call  asff_saf_step_operand
     xorl  %eax, %eax
-    cmpb  $0, 6(%rdx)
-    leaq  8(%rdx), %rdx
+    cmpb  $0, 10(%rdx)
+    leaq  12(%rdx), %rdx
     cmovneq %rax, %rdx
     movq  %rdx, saf_macro_step(%rip)
     gas_call_addr saf_op2, mem_strcpy
@@ -3126,6 +3145,21 @@ asff_saf_test_branch:
     xorl  %eax, %eax
 .Ltest_branch_done:
     gas_pop r12
+    ret
+
+# Return the operand string for a macro step slot in %rsi.
+asff_saf_step_operand:
+    cmpq  $GAS_ARG_COUNT, %rax
+    jae   .Lstep_fixed
+    imulq $GAS_ARG_SLOT, %rax, %rax
+    leaq  saf_macro_args(%rip), %rsi
+    addq  %rax, %rsi
+    ret
+.Lstep_fixed:
+    subq  $GAS_ARG_COUNT, %rax
+    leaq  (%rax,%rax,4), %rax
+    leaq  gas_fixed_operands(%rip), %rsi
+    addq  %rax, %rsi
     ret
 
 # Collect the cursor, limit and target for gas_inc_jae.
