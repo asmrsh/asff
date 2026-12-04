@@ -71,9 +71,9 @@ str_rules:
     .ascii "  [Assembler Verification]\n"
     .asciz "  A001        GNU `as --fatal-warnings` syntax/operand/encoding verification failed\n"
 
-cmd_check:      .asciz "check"
-cmd_format:     .asciz "format"
-cmd_rule:       .asciz "rule"
+.irp name, check, format, rule
+cmd_\name: .asciz "\name"
+.endr
 cmd_v1:         .asciz "--version"
 cmd_v2:         .asciz "-V"
 cmd_h1:         .asciz "--help"
