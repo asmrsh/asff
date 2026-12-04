@@ -92,6 +92,9 @@ For a function with a known void return ABI, write `.cfi_startproc # asff: retur
 | `P008` | Performance | `--fix` | Redundant `jmp` to immediately following label |
 | `A001` | Assembler | — | GNU `as --fatal-warnings` syntax, operand width, or encoding verification failed |
 
+ASFF applies the same instruction checks to each destination of
+`gas_clear_qwords` as to an individual `movq $0, destination`.
+
 ## Build & Adversarial Tests
 
 ```sh

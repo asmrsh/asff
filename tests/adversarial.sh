@@ -133,6 +133,33 @@ asff_stack_macro_syscall:
 EOF
 expect_rule "stack-macro-tainted-push" "S004" "$TMP/stack-macro-syscall.s"
 
+cat > "$TMP/clear-macro.s" <<'EOF'
+.macro gas_clear_qwords addresses:vararg
+    .irp address, \addresses
+        movq $0, \address
+    .endr
+.endm
+.section .rodata
+clear_const: .quad 1
+.text
+.globl asff_clear_macro
+asff_clear_macro:
+    subq $16, %rsp
+    gas_clear_qwords (%rsp), 8(%rsp); addq $16, %rsp
+    ret
+EOF
+expect_clean "clear-macro-stack-and-next-statement" "$TMP/clear-macro.s"
+sed 's/8(%rsp);/16(%rsp);/' "$TMP/clear-macro.s" > "$TMP/clear-macro-stack.s"
+expect_rule "clear-macro-second-stack-operand" "M002" "$TMP/clear-macro-stack.s"
+sed 's/8(%rsp);/8(%rsp), clear_const(%rip);/' "$TMP/clear-macro.s" > "$TMP/clear-macro-rodata.s"
+expect_rule "clear-macro-third-rodata-operand" "M003" "$TMP/clear-macro-rodata.s"
+sed 's/gas_clear_qwords (%rsp), 8(%rsp);/gas_clear_qwords addresses = "clear_const(%rip)";/' \
+    "$TMP/clear-macro.s" > "$TMP/clear-macro-keyword.s"
+expect_rule "clear-macro-keyword-rodata-operand" "M003" "$TMP/clear-macro-keyword.s"
+sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/8(%rsp);/(%rcx);/' \
+    "$TMP/clear-macro.s" > "$TMP/clear-macro-taint.s"
+expect_rule "clear-macro-tainted-address" "S004" "$TMP/clear-macro-taint.s"
+
 # T05: Sneaky 32-bit/8-bit subregister clobber of callee-saved reg (%r12d / %bl)
 cat > "$TMP/t05.s" <<'EOF'
 .text
