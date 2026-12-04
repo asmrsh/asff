@@ -239,10 +239,7 @@ fx_has_ifndef:
     cmpq  %rbx, %rcx
     jge   5f
     movzbl (%rcx), %eax
-    cmpl  $' ', %eax
-    je    41f
-    cmpl  $'\t', %eax
-    jne   42f
+    scan_space_tab_branch l, %eax, 41f, 42f
 41:
     incq  %rcx
     jmp   4b
@@ -291,10 +288,7 @@ fx_parse_insn:
     # Skip whitespace before op1
 3:
     movzbl (%rsi), %eax
-    cmpl  $' ', %eax
-    je    31f
-    cmpl  $'\t', %eax
-    jne   4f
+    scan_space_tab_branch l, %eax, 31f, 4f
 31:
     incq  %rsi
     jmp   3b
@@ -336,10 +330,7 @@ fx_parse_insn:
     testq %rcx, %rcx
     jz    46f
     movzbl -1(%rdi,%rcx,1), %eax
-    cmpl  $' ', %eax
-    je    451f
-    cmpl  $'\t', %eax
-    jne   46f
+    scan_space_tab_branch l, %eax, 451f, 46f
 451:
     decq  %rcx
     jmp   45b
@@ -352,10 +343,7 @@ fx_parse_insn:
     # Skip leading ws before op2
 5:
     movzbl (%rsi), %eax
-    cmpl  $' ', %eax
-    je    51f
-    cmpl  $'\t', %eax
-    jne   6f
+    scan_space_tab_branch l, %eax, 51f, 6f
 51:
     incq  %rsi
     jmp   5b
@@ -376,10 +364,7 @@ fx_parse_insn:
     testq %rcx, %rcx
     jz    63f
     movzbl -1(%rdi,%rcx,1), %eax
-    cmpl  $' ', %eax
-    je    621f
-    cmpl  $'\t', %eax
-    jne   63f
+    scan_space_tab_branch l, %eax, 621f, 63f
 621:
     decq  %rcx
     jmp   62b
@@ -490,10 +475,7 @@ asff_fix_file_with_capacity:
     cmpq  %r14, %rcx
     jle   24f
     movzbl -1(%rcx), %edx
-    cmpl  $' ', %edx
-    je    231f
-    cmpl  $'\t', %edx
-    jne   24f
+    scan_space_tab_branch l, %edx, 231f, 24f
 231:
     decq  %rcx
     jmp   23b
@@ -516,10 +498,7 @@ asff_fix_file_with_capacity:
     movzbl (%rsi), %eax
     testl %r9d, %r9d
     jz    28f
-    cmpl  $' ', %eax
-    je    27f
-    cmpl  $'\t', %eax
-    jne   275f
+    scan_space_tab_branch l, %eax, 27f, 275f
     # Expand leading tab -> 4 spaces
     cmpq  $490, %rdx
     jge   .Lfx_long_line
@@ -611,10 +590,7 @@ asff_fix_file_with_capacity:
     testq %rcx, %rcx
     jz    38f
     movzbl -1(%rdi,%rcx,1), %eax
-    cmpl  $' ', %eax
-    je    371f
-    cmpl  $'\t', %eax
-    jne   38f
+    scan_space_tab_branch l, %eax, 371f, 38f
 371:
     decq  %rcx
     jmp   37b

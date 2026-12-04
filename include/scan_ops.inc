@@ -1,6 +1,14 @@
 .ifndef ASFF_SCAN_OPS_INC
 .equ ASFF_SCAN_OPS_INC, 1
 
+# Spaces jump to space. Tabs fall through. Other bytes jump to other.
+.macro scan_space_tab_branch width, value, space, other
+    cmp\width\() $' ', \value
+    je \space
+    cmp\width\() $'\t', \value
+    jne \other
+.endm
+
 # Compare the scanner token in %rdi. ZF is set if the comparison fails.
 .macro scan_test literal
     leaq  \literal(%rip), %rsi

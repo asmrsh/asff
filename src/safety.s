@@ -489,10 +489,7 @@ asff_clean_line:
     testq %rcx, %rcx
     jz    22f
     movzbl -1(%rdx,%rcx,1), %eax
-    cmpl  $' ', %eax
-    je    211f
-    cmpl  $'\t', %eax
-    jne   22f
+    scan_space_tab_branch l, %eax, 211f, 22f
 211:
     decq  %rcx
     jmp   21b
@@ -503,10 +500,7 @@ asff_clean_line:
     xorq  %rdi, %rdi
 23:
     movzbl (%rdx,%rdi,1), %eax
-    cmpl  $' ', %eax
-    je    231f
-    cmpl  $'\t', %eax
-    jne   24f
+    scan_space_tab_branch l, %eax, 231f, 24f
 231:
     incq  %rdi
     jmp   23b
@@ -721,10 +715,7 @@ asff_mark_edge_operand:
     jmp   1b
 2:
     incq  %rdi
-    cmpb  $' ', (%rdi)
-    je    2b
-    cmpb  $'\t', (%rdi)
-    je    2b
+    gas_je_space_tab b, (%rdi), 2b
     cmpw  $0x4c2e, (%rdi)     # ".L"
     jne   4f
     movq  %rdi, %rsi
@@ -1218,10 +1209,7 @@ asff_saf_split_stmt:
     # Skip ws before op1
 2:
     movzbl (%rsi), %eax
-    cmpl  $' ', %eax
-    je    21f
-    cmpl  $'\t', %eax
-    jne   22f
+    scan_space_tab_branch l, %eax, 21f, 22f
 21:
     incq  %rsi
     jmp   2b
@@ -1266,10 +1254,7 @@ asff_saf_split_stmt:
     testq %rcx, %rcx
     jz    392f
     movzbl -1(%rdi,%rcx,1), %eax
-    cmpl  $' ', %eax
-    je    391f
-    cmpl  $'\t', %eax
-    jne   392f
+    scan_space_tab_branch l, %eax, 391f, 392f
 391:
     decq  %rcx
     jmp   39b
@@ -1279,10 +1264,7 @@ asff_saf_split_stmt:
     # Skip ws before op2
 4:
     movzbl (%rsi), %eax
-    cmpl  $' ', %eax
-    je    41f
-    cmpl  $'\t', %eax
-    jne   42f
+    scan_space_tab_branch l, %eax, 41f, 42f
 41:
     incq  %rsi
     jmp   4b
@@ -1306,10 +1288,7 @@ asff_saf_split_stmt:
     testq %rcx, %rcx
     jz    492f
     movzbl -1(%rdi,%rcx,1), %eax
-    cmpl  $' ', %eax
-    je    491f
-    cmpl  $'\t', %eax
-    jne   492f
+    scan_space_tab_branch l, %eax, 491f, 492f
 491:
     decq  %rcx
     jmp   49b
@@ -1614,10 +1593,7 @@ asff_safety_check_file:
     jmp   11b
 12:
     movzbl (%rdi), %eax
-    cmpl  $' ', %eax
-    je    121f
-    cmpl  $'\t', %eax
-    jne   13f
+    scan_space_tab_branch l, %eax, 121f, 13f
 121:
     incq  %rdi
     jmp   12b
@@ -1772,10 +1748,7 @@ asff_safety_check_file:
     testq %rcx, %rcx
     jz    107f
     movzbl -1(%rdi,%rcx,1), %eax
-    cmpl  $' ', %eax
-    je    1061f
-    cmpl  $'\t', %eax
-    jne   107f
+    scan_space_tab_branch l, %eax, 1061f, 107f
 1061:
     decq  %rcx
     jmp   106b
@@ -1824,10 +1797,7 @@ asff_safety_check_file:
     leaq  1(%rsi,%rcx,1), %rsi
 301:
     movzbl (%rsi), %eax
-    cmpl  $' ', %eax
-    je    302f
-    cmpl  $'\t', %eax
-    jne   303f
+    scan_space_tab_branch l, %eax, 302f, 303f
 302:
     incq  %rsi
     jmp   301b
@@ -1922,10 +1892,7 @@ asff_safety_check_file:
     leaq  saf_line_buf+4(%rip), %rsi
 .Lp2_lock_space:
     movzbl (%rsi), %eax
-    cmpb  $' ', %al
-    je    .Lp2_lock_advance
-    cmpb  $'\t', %al
-    jne   .Lp2_lock_body
+    scan_space_tab_branch b, %al, .Lp2_lock_advance, .Lp2_lock_body
 .Lp2_lock_advance:
     incq  %rsi
     jmp   .Lp2_lock_space
@@ -3020,10 +2987,7 @@ asff_saf_clear_start:
     leaq  saf_line_buf+16(%rip), %rax
 .Lclear_start_space:
     movzbl (%rax), %ecx
-    cmpb  $' ', %cl
-    je    .Lclear_start_advance
-    cmpb  $'\t', %cl
-    jne   .Lclear_start_keyword
+    scan_space_tab_branch b, %cl, .Lclear_start_advance, .Lclear_start_keyword
 .Lclear_start_advance:
     incq  %rax
     jmp   .Lclear_start_space

@@ -479,10 +479,7 @@ asff_detect_non_gas:
     cmpq  %rbx, %rbp
     jge   .Ldng_next
     movzbl (%rbp), %eax
-    cmpl  $' ', %eax
-    je    41f
-    cmpl  $'\t', %eax
-    jne   5f
+    scan_space_tab_branch l, %eax, 41f, 5f
 41:
     incq  %rbp
     jmp   4b
@@ -954,10 +951,7 @@ asff_check_file:
     cmpq  %r14, %rcx
     jle   5f
     movzbl -1(%rcx), %eax
-    cmpl  $' ', %eax
-    je    41f
-    cmpl  $'\t', %eax
-    jne   5f
+    scan_space_tab_branch l, %eax, 41f, 5f
 41:
     pushq %rcx
     movq  %rbp, %rdi
@@ -971,10 +965,7 @@ asff_check_file:
     cmpq  %rcx, %rdi
     jge   6f
     movzbl (%rdi), %eax
-    cmpl  $' ', %eax
-    je    52f
-    cmpl  $'\t', %eax
-    jne   6f
+    scan_space_tab_branch l, %eax, 52f, 6f
     pushq %rcx
     movq  %rbp, %rdi
     leaq  msg_w002(%rip), %rsi
@@ -991,10 +982,7 @@ asff_check_file:
     cmpq  %rcx, %rdi
     jge   .Lnext_line
     movzbl (%rdi), %eax
-    cmpl  $' ', %eax
-    je    62f
-    cmpl  $'\t', %eax
-    jne   63f
+    scan_space_tab_branch l, %eax, 62f, 63f
 62:
     incq  %rdi
     jmp   61b
@@ -1024,18 +1012,12 @@ asff_check_file:
     cmpq  %rcx, %rdi
     jge   .Lnext_line
     movzbl (%rdi), %eax
-    cmpl  $' ', %eax
-    je    71f
-    cmpl  $'\t', %eax
-    jne   .Lnext_line
+    scan_space_tab_branch l, %eax, 71f, .Lnext_line
 71:
     cmpq  %rcx, %rdi
     jge   .Lnext_line
     movzbl (%rdi), %eax
-    cmpl  $' ', %eax
-    je    711f
-    cmpl  $'\t', %eax
-    jne   72f
+    scan_space_tab_branch l, %eax, 711f, 72f
 711:
     incq  %rdi
     jmp   71b

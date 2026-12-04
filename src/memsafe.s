@@ -547,10 +547,7 @@ asff_mem_parse_op:
     # Skip spaces
 40:
     movzbl (%r13), %eax
-    cmpl  $' ', %eax
-    je    401f
-    cmpl  $'\t', %eax
-    jne   41f
+    scan_space_tab_branch l, %eax, 401f, 41f
 401:
     incq  %r13
     jmp   40b
@@ -603,10 +600,7 @@ asff_mem_parse_op:
     incq  %r13                # skip ','
 47:
     movzbl (%r13), %eax
-    cmpl  $' ', %eax
-    je    471f
-    cmpl  $'\t', %eax
-    jne   48f
+    scan_space_tab_branch l, %eax, 471f, 48f
 471:
     incq  %r13
     jmp   47b
@@ -1362,10 +1356,7 @@ asff_mem_copy_next_line:
     cmpq  %rsi, %rdx
     jae   .Lcopy_read_fail
     movzbl (%rdx), %eax
-    cmpb  $' ', %al
-    je    .Lcopy_read_space_next
-    cmpb  $'\t', %al
-    jne   .Lcopy_read_text
+    scan_space_tab_branch b, %al, .Lcopy_read_space_next, .Lcopy_read_text
 .Lcopy_read_space_next:
     incq  %rdx
     jmp   .Lcopy_read_space
@@ -2006,10 +1997,7 @@ asff_mem_count_items:
     xorl  %eax, %eax
 1:
     movzbl (%rdi), %ecx
-    cmpl  $' ', %ecx
-    je    11f
-    cmpl  $'\t', %ecx
-    jne   2f
+    scan_space_tab_branch l, %ecx, 11f, 2f
 11:
     incq  %rdi
     jmp   1b
@@ -2266,10 +2254,7 @@ asff_mem_pass1_line:
     leaq  1(%r12,%rdx,1), %r12
 24:
     movzbl (%r12), %eax
-    cmpl  $' ', %eax
-    je    241f
-    cmpl  $'\t', %eax
-    jne   30f
+    scan_space_tab_branch l, %eax, 241f, 30f
 241:
     incq  %r12
     jmp   24b
@@ -2323,10 +2308,7 @@ asff_mem_pass1_line:
     jmp   311b
 312:
     movzbl (%r13), %eax
-    cmpl  $' ', %eax
-    je    313f
-    cmpl  $'\t', %eax
-    jne   32f
+    scan_space_tab_branch l, %eax, 313f, 32f
 313:
     incq  %r13
     jmp   312b
@@ -2357,10 +2339,7 @@ asff_mem_pass1_line:
     cmpq  %r13, %rsi
     jle   323f
     movzbl -1(%rsi), %eax
-    cmpl  $' ', %eax
-    je    3226f
-    cmpl  $'\t', %eax
-    jne   323f
+    scan_space_tab_branch l, %eax, 3226f, 323f
 3226:
     decq  %rsi
     jmp   3225b
@@ -3261,10 +3240,7 @@ asff_mem_check_insn:
     jmp   .Lmci_imul_comma
 .Lmci_imul_dest:
     incq  %r15
-    cmpb  $' ', (%r15)
-    je    .Lmci_imul_dest
-    cmpb  $'\t', (%r15)
-    je    .Lmci_imul_dest
+    gas_je_space_tab b, (%r15), .Lmci_imul_dest
     leaq  asff_saf_op2(%rip), %rdi
     call  asff_mem_parse_op
     xorl  %edi, %edi
