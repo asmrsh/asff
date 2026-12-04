@@ -46,24 +46,34 @@ p_\name: .asciz ".\name"
 p_\mnemonic: .asciz "\mnemonic"
 .endr
 
-# 64-bit GPR table (excluding %rsp for zero-idiom)
-.irp reg, rax, rbx, rcx, rdx, rsi, rdi, rbp, rsp, r8, r9, r10, r11, r12, r13, r14, r15
-pr_\reg: .asciz "%\reg"
-.endr
+# Generate the register strings and pointer tables in the same order.
+.macro perf_reg_string reg, suffix=
+pr_\reg\()\suffix: .asciz "%\reg\()\suffix"
+.endm
 
-# 32-bit GPR table
-.irp reg, eax, ebx, ecx, edx, esi, edi, ebp, esp, r8d, r9d, r10d, r11d, r12d, r13d, r14d, r15d
-pr_\reg: .asciz "%\reg"
-.endr
+.macro perf_reg_ptr reg, suffix=
+    .quad pr_\reg\()\suffix
+.endm
 
-# 16-bit & 8-bit GPRs (for P002 cmpw/cmpb $0, %reg)
-.irp reg, ax, bx, cx, dx, si, di, bp, sp, r8w, r9w, r10w, r11w, r12w, r13w, r14w, r15w
-pr_\reg: .asciz "%\reg"
-.endr
+.macro perf_regs emit, prefix=, suffix=
+    .irp stem, ax, bx, cx, dx, si, di, bp, sp
+        \emit \prefix\()\stem
+    .endr
+    .irp reg, r8, r9, r10, r11, r12, r13, r14, r15
+        \emit \reg, \suffix
+    .endr
+.endm
 
-.irp reg, al, ah, bl, bh, cl, ch, dl, dh, sil, dil, bpl, spl, r8b, r9b, r10b, r11b, r12b, r13b, r14b, r15b
-pr_\reg: .asciz "%\reg"
-.endr
+.macro perf_regs8 emit
+    .irp reg, al, ah, bl, bh, cl, ch, dl, dh, sil, dil, bpl, spl, r8b, r9b, r10b, r11b, r12b, r13b, r14b, r15b
+        \emit \reg
+    .endr
+.endm
+
+perf_regs perf_reg_string, r
+perf_regs perf_reg_string, e, d
+perf_regs perf_reg_string, suffix=w
+perf_regs8 perf_reg_string
 
 .align 8
 # Pairs of (src_reg, dst_reg32) for P001 zero-idiom (30 entries, NULL-terminated)
@@ -80,24 +90,19 @@ perf_z32_tbl:
     .quad 0, 0
 
 perf_gpr64_tbl:
-    .quad pr_rax, pr_rbx, pr_rcx, pr_rdx, pr_rsi, pr_rdi, pr_rbp, pr_rsp
-    .quad pr_r8, pr_r9, pr_r10, pr_r11, pr_r12, pr_r13, pr_r14, pr_r15
+    perf_regs perf_reg_ptr, r
     .quad 0
 
 perf_gpr32_tbl:
-    .quad pr_eax, pr_ebx, pr_ecx, pr_edx, pr_esi, pr_edi, pr_ebp, pr_esp
-    .quad pr_r8d, pr_r9d, pr_r10d, pr_r11d, pr_r12d, pr_r13d, pr_r14d, pr_r15d
+    perf_regs perf_reg_ptr, e, d
     .quad 0
 
 perf_gpr16_tbl:
-    .quad pr_ax, pr_bx, pr_cx, pr_dx, pr_si, pr_di, pr_bp, pr_sp
-    .quad pr_r8w, pr_r9w, pr_r10w, pr_r11w, pr_r12w, pr_r13w, pr_r14w, pr_r15w
+    perf_regs perf_reg_ptr, suffix=w
     .quad 0
 
 perf_gpr8_tbl:
-    .quad pr_al, pr_ah, pr_bl, pr_bh, pr_cl, pr_ch, pr_dl, pr_dh
-    .quad pr_sil, pr_dil, pr_bpl, pr_spl
-    .quad pr_r8b, pr_r9b, pr_r10b, pr_r11b, pr_r12b, pr_r13b, pr_r14b, pr_r15b
+    perf_regs8 perf_reg_ptr
     .quad 0
 
 perf_flag_kill_pfx:
