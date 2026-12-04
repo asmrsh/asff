@@ -20,6 +20,7 @@
 .include "std/syscall.inc"
 .include "mem/mem.inc"
 .include "std/io.inc"
+.include "asmr-reuse/std/std_fnv1a64_body.inc"
 .include "include/scan_ops.inc"
 
 .section .rodata
@@ -444,23 +445,10 @@ asff_clean_line:
 
 # Helper: 64-bit FNV-1a hash of buffer (rdi=ptr, rsi=len) -> rax != 0
 asff_fnv1a_n:
-    movabsq $14695981039346656037, %rax
-    movabsq $1099511628211, %rcx
-    xorl  %edx, %edx
-1:
-    cmpq  %rsi, %rdx
-    jae   2f
-    movzbl (%rdi,%rdx,1), %r8d
-    xorq  %r8, %rax
-    imulq %rcx, %rax
-    incq  %rdx
-    jmp   1b
-2:
-    testq %rax, %rax
-    jnz   3f
-    movq  $1, %rax
-3:
-    ret
+    gas_push rdi, rsi
+    std_fnv1a64_body
+    gas_pop rsi, rdi
+    jmp   .Lfnv_nonzero
 
 # Helper: 64-bit FNV-1a hash of NUL-terminated C-string (rdi) -> rax != 0
 asff_fnv1a_cstr:
@@ -469,12 +457,12 @@ asff_fnv1a_cstr:
 1:
     movzbl (%rdi), %edx
     testb %dl, %dl
-    jz    2f
+    jz    .Lfnv_nonzero
     xorq  %rdx, %rax
     imulq %rcx, %rax
     incq  %rdi
     jmp   1b
-2:
+.Lfnv_nonzero:
     testq %rax, %rax
     jnz   3f
     movq  $1, %rax
