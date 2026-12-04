@@ -1571,10 +1571,7 @@ asff_mem_local_byte_copy:
     movslq %eax, %r14
     testl %eax, %eax
     js    .Llocal_copy_xmm
-    cmpl  $6, %eax            # frame and stack pointer writes are value uses
-    je    .Llocal_copy_no
-    cmpl  $7, %eax
-    je    .Llocal_copy_no
+    gas_je_any l, %eax, .Llocal_copy_no, $6, $7  # frame and stack pointer writes are value uses
     jmp   .Llocal_copy_begin
 .Llocal_copy_xmm:
     cmpl  $0x6d6d7825, asff_saf_op2(%rip)   # "%xmm"

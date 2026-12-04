@@ -3055,10 +3055,7 @@ asff_saf_test_branch:
 .Ltest_branch_short:
     addq  $2, %rsi
     movzbl (%rsi), %eax
-    cmpb  $' ', %al
-    je    .Ltest_branch_args
-    cmpb  $'\t', %al
-    jne   .Ltest_branch_no_match
+    scan_space_tab_branch b, %al, .Ltest_branch_args, .Ltest_branch_no_match
 .Ltest_branch_args:
     leaq  gas_test_names(%rip), %rdi
     movl  $3, %edx
