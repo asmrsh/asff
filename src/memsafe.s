@@ -1424,7 +1424,7 @@ asff_mem_copy_line_kind:
 .Lcopy_kind_trailing:
     movzbl (%rcx), %eax
     incq  %rcx
-    gas_je_any b, %al, .Lcopy_kind_trailing, $' ', $'\t'
+    gas_je_space_tab b, %al, .Lcopy_kind_trailing
     testl %eax, %eax
     jnz   .Lcopy_kind_unsupported
     movl  $1, %eax
@@ -2183,7 +2183,7 @@ asff_mem_pass1_line:
     jz    30f
     cmpl  $':', %eax
     je    22f
-    gas_je_any l, %eax, 30f, $' ', $'\t'
+    gas_je_space_tab l, %eax, 30f
     incq  %rdx
     jmp   21b
 22:
@@ -2309,7 +2309,7 @@ asff_mem_pass1_line:
     movzbl (%r13), %eax
     testl %eax, %eax
     jz    .Lmp1_done
-    gas_je_any l, %eax, 312f, $' ', $'\t'
+    gas_je_space_tab l, %eax, 312f
     incq  %r13
     jmp   311b
 312:

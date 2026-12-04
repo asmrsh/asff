@@ -418,7 +418,7 @@ asff_perf_flags_live:
     cmpq  %rbx, %rcx
     jge   .Lfl_next
     movzbl (%rcx), %eax
-    gas_je_any l, %eax, 31f, $' ', $'\t'
+    gas_je_space_tab l, %eax, 31f
     cmpl  $'\r', %eax
     jne   4f
 31:
@@ -651,7 +651,7 @@ asff_perf_next_label_matches:
     cmpq  %rbx, %rcx
     jge   .Lnl_skip
     movzbl (%rcx), %eax
-    gas_je_any l, %eax, 31f, $' ', $'\t'
+    gas_je_space_tab l, %eax, 31f
     cmpl  $'\r', %eax
     jne   4f
 31:

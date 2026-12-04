@@ -279,7 +279,7 @@ fx_parse_insn:
     movzbl (%rsi), %eax
     testl %eax, %eax
     jz    2f
-    gas_je_any l, %eax, 2f, $' ', $'\t'
+    gas_je_space_tab l, %eax, 2f
     cmpq  $62, %rcx
     jge   2f
     movb  %al, (%rdi,%rcx,1)

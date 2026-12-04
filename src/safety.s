@@ -705,7 +705,7 @@ asff_mark_edge_operand:
     movzbl (%rdi), %eax
     testl %eax, %eax
     jz    4f
-    gas_je_any b, %al, 2f, $' ', $'\t'
+    gas_je_space_tab b, %al, 2f
     incq  %rdi
     jmp   1b
 2:
@@ -1186,7 +1186,7 @@ asff_saf_split_stmt:
     movzbl (%rsi), %eax
     testl %eax, %eax
     jz    19f
-    gas_je_any l, %eax, 19f, $' ', $'\t'
+    gas_je_space_tab l, %eax, 19f
     cmpq  $62, %rcx
     jge   11f
     # Lowercase ASCII A-Z
@@ -1598,7 +1598,7 @@ asff_safety_check_file:
     movzbl (%rdi), %eax
     testl %eax, %eax
     jz    .Lp1_next
-    gas_je_any l, %eax, 12f, $' ', $'\t'
+    gas_je_space_tab l, %eax, 12f
     incq  %rdi
     jmp   11b
 12:
@@ -1616,7 +1616,7 @@ asff_safety_check_file:
     movzbl (%rdi,%rdx,1), %eax
     testl %eax, %eax
     jz    15f
-    gas_je_any l, %eax, 15f, $' ', $'\t'
+    gas_je_space_tab l, %eax, 15f
     cmpl  $',', %eax
     je    15f
     incq  %rdx
@@ -1653,7 +1653,7 @@ asff_safety_check_file:
     jz    .Lp1_next
     cmpl  $':', %eax
     je    22f
-    gas_je_any l, %eax, .Lp1_next, $' ', $'\t'
+    gas_je_space_tab l, %eax, .Lp1_next
     incq  %rdx
     jmp   21b
 22:
@@ -1717,7 +1717,7 @@ asff_safety_check_file:
     movzbl (%rsi), %eax
     testl %eax, %eax
     jz    .Lp2_next
-    gas_je_any l, %eax, 101f, $' ', $'\t'
+    gas_je_space_tab l, %eax, 101f
     cmpl  $';', %eax
     jne   102f
 101:
@@ -1778,7 +1778,7 @@ asff_safety_check_file:
     jz    .Lp2_not_label
     cmpl  $':', %eax
     je    .Lp2_is_label
-    gas_je_any l, %eax, .Lp2_not_label, $' ', $'\t'
+    gas_je_space_tab l, %eax, .Lp2_not_label
     incq  %rcx
     jmp   .Lp2_scan_lbl
 
