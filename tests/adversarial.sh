@@ -493,6 +493,8 @@ sed -e 's/^\.gas_rodata_comdat /gas_rodata_comdat /' -e 's/^\.gas_comdat /gas_co
     "$TMP/comdat.s" > "$TMP/comdat-alias.s"
 expect_rule "comdat-rodata-alias-remains-readonly" "M003" "$TMP/comdat-alias.s" --no-asm
 expect_rule "comdat-text-alias-restarts-function-checks" "S002" "$TMP/comdat-alias.s" --no-asm
+sed 's/^\.gas_comdat /gas_rust_section /' "$TMP/comdat.s" > "$TMP/compiler-section.s"
+expect_rule "compiler-section-still-checks-callee-saved-registers" "S002" "$TMP/compiler-section.s" --no-asm
 
 # T05: Sneaky 32-bit/8-bit subregister clobber of callee-saved reg (%r12d / %bl)
 cat > "$TMP/t05.s" <<'EOF'

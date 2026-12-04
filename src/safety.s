@@ -72,7 +72,7 @@ s_\name: .asciz "\name"
 .irp name, gas_clear_qwords, gas_raxne, std_exit, linux_syscall, linux_sysl
 s_\name: .asciz "\name"
 .endr
-.irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
+.irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, gas_rust_section, mem_streq
 s_\name: .asciz "\name"
 .endr
 .equ GAS_ARG_COUNT, 6
@@ -3581,7 +3581,7 @@ asff_saf_macro_operand:
     ret
 
 # rdi = mnemonic or cleaned source. Return 1 for text, 2 for rodata.
-# Both public spellings expand to the same section directives.
+# Recognize the supported GAS macros that emit section directives.
 .globl asff_comdat_kind
 asff_comdat_kind:
     cmpb  $'.', (%rdi)
@@ -3590,6 +3590,14 @@ asff_comdat_kind:
 .Lcomdat_prefix:
     cmpl  $0x5f736167, (%rdi)         # gas_
     jne   .Lcomdat_unknown
+    gas_push rdi
+    scan_prefix s_gas_rust_section
+    gas_pop rdi
+    jz    .Lcomdat_text
+    movzbl 16(%rdi), %ecx
+    movl  $1, %eax
+    jmp   .Lcomdat_boundary
+.Lcomdat_text:
     gas_push rdi
     scan_prefix s_gas_comdat
     gas_pop rdi
