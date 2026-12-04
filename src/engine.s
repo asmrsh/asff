@@ -172,7 +172,7 @@ asff_load_config:
 
 # Check if filename (rdi) ends with .s, .inc, or .asm -> rax = 1/0 (2 if .inc)
 asff_is_asm_file:
-    pushq %rbx
+    gas_push rbx
     movq  %rdi, %rbx
     leaq  asff_ext_s(%rip), %rsi
     call  mem_ends_with
@@ -189,15 +189,15 @@ asff_is_asm_file:
     testl %eax, %eax
     jnz   .Liaf_one
     xorl  %eax, %eax
-    popq  %rbx
+    gas_pop rbx
     ret
 .Liaf_one:
     movl  $1, %eax
-    popq  %rbx
+    gas_pop rbx
     ret
 .Liaf_two:
     movl  $2, %eax
-    popq  %rbx
+    gas_pop rbx
     ret
 .section .rodata
 .irp name, s, inc, asm
@@ -215,11 +215,11 @@ asff_print_u64:
 # Print "<path>:<line>" helper (rdi=path, rsi=line)
 .globl asff_print_loc
 asff_print_loc:
-    pushq %rsi
+    gas_push rsi
     call  std_print
     leaq  str_colon(%rip), %rdi
     call  std_print
-    popq  %rdi
+    gas_pop rdi
     jmp   asff_print_u64
 
 # Reset cross-file template summary table (called once per `asff check` run)
@@ -296,11 +296,11 @@ asff_diag_emit:
 .Lde_done:
     ret
 .Lde_fallback:
-    pushq %rsi
+    gas_push rsi
     movq  %rdi, %rsi
     movq  diag_path(%rip), %rdi
     call  asff_print_loc
-    popq  %rdi
+    gas_pop rdi
     jmp   std_print
 
 # Flush compressed diagnostics for the current file (and fold cross-file repeats)
@@ -704,7 +704,7 @@ eng_free_file:
 .equ ASFF_SYS_MEMFD_CREATE, 319
 .equ ASFF_MFD_CLOEXEC, 1
 asff_as_start:
-    pushq %rbx
+    gas_push rbx
     leaq  as_log_name(%rip), %rdi
     movl  $ASFF_MFD_CLOEXEC, %esi
     movl  $ASFF_SYS_MEMFD_CREATE, %eax
@@ -743,7 +743,7 @@ asff_as_start:
     syscall
     movq  $-1, %rax
 .Las_start_done:
-    popq  %rbx
+    gas_pop rbx
     ret
 
 # Wait for the child and replay stderr at the normal assembler diagnostic
@@ -939,11 +939,11 @@ asff_check_file:
     cmpb  $'\r', -1(%rcx)
     jne   4f
     decq  %rcx
-    pushq %rcx
+    gas_push rcx
     movq  %rbp, %rdi
     leaq  msg_w003(%rip), %rsi
     call  asff_diag_warn
-    popq  %rcx
+    gas_pop rcx
 4:
     # W001: trailing space or tab before newline
     cmpq  %r14, %rcx
@@ -951,11 +951,11 @@ asff_check_file:
     movzbl -1(%rcx), %eax
     scan_space_tab_branch l, %eax, 41f, 5f
 41:
-    pushq %rcx
+    gas_push rcx
     movq  %rbp, %rdi
     leaq  msg_w001(%rip), %rsi
     call  asff_diag_warn
-    popq  %rcx
+    gas_pop rcx
 5:
     # W002: leading tab
     movq  %r14, %rdi
@@ -964,11 +964,11 @@ asff_check_file:
     jge   6f
     movzbl (%rdi), %eax
     scan_space_tab_branch l, %eax, 52f, 6f
-    pushq %rcx
+    gas_push rcx
     movq  %rbp, %rdi
     leaq  msg_w002(%rip), %rsi
     call  asff_diag_warn
-    popq  %rcx
+    gas_pop rcx
     jmp   6f
 52:
     incq  %rdi
@@ -1265,8 +1265,7 @@ asff_format_file:
 
 .Lfmt_changed:
     incq  eng_reformatted(%rip)
-    cmpq  $2, eng_mode(%rip)   # format --check
-    je    6f
+    gas_je_any q, eng_mode(%rip), 6f, $2  # format --check
     movq  %r12, %rdi
     leaq  eng_out_buf(%rip), %rsi
     movq  %rbx, %rdx
@@ -1354,7 +1353,7 @@ asff_walk_path:
     leaq  19(%rax), %rdi
     cmpb  $'.', (%rdi)        # skip hidden / . / ..
     je    .Lwentry
-    pushq %rdi
+    gas_push rdi
     cmpq  $0, eng_no_ignore(%rip)
     jne   .Lwjoin
     leaq  dir_build(%rip), %rsi
@@ -1363,7 +1362,7 @@ asff_walk_path:
     jnz   .Lwskip_pop
     jmp   .Lwjoin
 .Lwskip_pop:
-    popq  %rdi
+    gas_pop rdi
     jmp   .Lwentry
 .Lwjoin:
 
@@ -1376,7 +1375,7 @@ asff_walk_path:
     leaq  str_slash(%rip), %rsi
     call  mem_strcpy
     movq  %rax, %rdi
-    popq  %rsi
+    gas_pop rsi
     call  mem_strcpy
 
     movq  %rsp, %rdi
@@ -1456,18 +1455,18 @@ asff_find_flag_val:
     leaq  1(%rcx), %rax
     cmpq  %r14, %rax
     jge   2f
-    pushq %rcx
+    gas_push rcx
     movq  (%r15,%rcx,8), %rdi
     movq  %r12, %rsi
     call  mem_streq
-    popq  %rcx
+    gas_pop rcx
     testl %eax, %eax
     jnz   3f
-    pushq %rcx
+    gas_push rcx
     movq  (%r15,%rcx,8), %rdi
     movq  %r13, %rsi
     call  mem_streq
-    popq  %rcx
+    gas_pop rcx
     testl %eax, %eax
     jnz   3f
     incq  %rcx
@@ -1575,7 +1574,7 @@ asff_append_u64:
     pushq %rax
     movq  %rax, %rsi
     call  mem_u64_to_dec
-    popq  %rdx
+    gas_pop rdx
     addq  %rdx, %rax
     ret
 

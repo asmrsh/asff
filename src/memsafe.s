@@ -639,7 +639,7 @@ asff_mem_find_sym:
 #   edi = is_write (0=read, 1=write) -> eax = width
 # ============================================================================
 asff_mem_access_width:
-    pushq %rbx
+    gas_push rbx
     movl  %edi, %ebx
     cmpl  $0x00766f6d, asff_saf_mnem(%rip) # "mov" without a size suffix
     je    .Lmaw_mov_register
@@ -681,12 +681,10 @@ asff_mem_access_width:
     movl  8(%rbx), %eax
     cmpl  $16, %eax
     jne   .Lmaw_move_done
-    cmpl  $0x6d6d7925, asff_saf_op1(%rip)  # %ymm
-    je    .Lmaw_32
+    gas_je_any l, asff_saf_op1(%rip), .Lmaw_32, $0x6d6d7925  # %ymm
     cmpl  $0x6d6d7925, asff_saf_op2(%rip)
     je    .Lmaw_32
-    cmpl  $0x6d6d7a25, asff_saf_op1(%rip)  # %zmm
-    je    .Lmaw_64
+    gas_je_any l, asff_saf_op1(%rip), .Lmaw_64, $0x6d6d7a25  # %zmm
     cmpl  $0x6d6d7a25, asff_saf_op2(%rip)
     jne   .Lmaw_move_done
 .Lmaw_64:
@@ -695,7 +693,7 @@ asff_mem_access_width:
 .Lmaw_32:
     movl  $32, %eax
 .Lmaw_move_done:
-    popq  %rbx
+    gas_pop rbx
     ret
 .Lmaw_mov_register:
     # GAS derives an unsuffixed MOV's access size from the register operand.
@@ -731,19 +729,19 @@ asff_mem_access_width:
     je    .Lmaw_2
 .Lmaw_1:
     movl  $1, %eax
-    popq  %rbx
+    gas_pop rbx
     ret
 .Lmaw_2:
     movl  $2, %eax
-    popq  %rbx
+    gas_pop rbx
     ret
 .Lmaw_4:
     movl  $4, %eax
-    popq  %rbx
+    gas_pop rbx
     ret
 .Lmaw_8:
     movl  $8, %eax
-    popq  %rbx
+    gas_pop rbx
     ret
 
 # ============================================================================
@@ -1200,7 +1198,7 @@ asff_mem_check_deref:
     jnz   .Lmcd_done
     pushq %rax
     call  asff_mem_local_byte_copy
-    popq  %rcx
+    gas_pop rcx
     testl %eax, %eax
     jz    .Lmcd_uninit_value
     cmpl  $2, %eax
@@ -1831,7 +1829,7 @@ asff_mem_is_qword_move:
 # stack aliases invalidate all tracked spills. A matching qword MOV can
 # establish a new fact after killing every slot the write overlaps.
 asff_mem_stack_ptr_store:
-    pushq %rbx
+    gas_push rbx
     movq  mem_op_base(%rip), %rcx
     testq %rcx, %rcx
     js    .Lspstore_done
@@ -1895,7 +1893,7 @@ asff_mem_stack_ptr_store:
 .Lspstore_clear:
     clear_qwords mem_stack_ptr_slots
 .Lspstore_done:
-    popq  %rbx
+    gas_pop rbx
     ret
 
 # Mask of eight-byte slots touched by [rdi, rsi), limited to 512 bytes.
@@ -2427,7 +2425,7 @@ asff_mem_on_call:
     clear_qwords mem_stack_ptr_slots
     movq  mem_redzone_written(%rip), %rax
     orq   %rax, mem_redzone_clobbered(%rip)
-    pushq %r12
+    gas_push r12
     movl  %edi, %r12d
     # M008: direction flag left set across call
     cmpq  $0, mem_df_set(%rip)
@@ -2464,13 +2462,13 @@ asff_mem_on_call:
     jmp   2b
 3:
     movq  $-1, mem_rdi_alias(%rip)
-    popq  %r12
+    gas_pop r12
     ret
 
 # edi = suppress_flag
 .globl asff_mem_on_ret
 asff_mem_on_ret:
-    pushq %r12
+    gas_push r12
     movl  %edi, %r12d
     testl %r12d, %r12d
     jnz   .Lmor_done
@@ -2488,7 +2486,7 @@ asff_mem_on_ret:
     leaq  msg_m008(%rip), %rdi
     call  asff_saf_err
 .Lmor_done:
-    popq  %r12
+    gas_pop r12
     ret
 
 # edi = suppress_flag
@@ -3007,7 +3005,7 @@ asff_mem_check_insn:
     jne   .Lmci_cas_operand
     leaq  asff_saf_op1(%rip), %rdi
 .Lmci_cas_operand:
-    pushq %rdi
+    gas_push rdi
     call  asff_mem_parse_op
     xorl  %edi, %edi
     movl  %r12d, %esi
@@ -3015,7 +3013,7 @@ asff_mem_check_insn:
     movl  $1, %edi
     movl  %r12d, %esi
     call  asff_mem_check_deref
-    popq  %rdi
+    gas_pop rdi
     call  asff_mem_reg_id
     testl %eax, %eax
     js    .Lmci_cas_acc
@@ -3327,7 +3325,7 @@ asff_mem_check_insn:
     movq  $1, mem_reg_imm(%rip)        # SYS_WRITE
     jmp   .Lmci_done
 6634:
-    movq  $0, mem_reg_imm(%rip)        # SYS_READ
+    clear_qwords mem_reg_imm  # SYS_READ
     jmp   .Lmci_done
 6633:
     movq  $9, mem_reg_imm(%rip)        # SYS_MMAP
@@ -3451,8 +3449,8 @@ asff_mem_check_insn:
     movl  %r13d, %edi
     call  asff_mem_clear_reg
 
-    popq  %rdx                # src_cap
-    popq  %rax                # src_imm
+    gas_pop rdx  # src_cap
+    gas_pop rax  # src_imm
     movslq %r13d, %rcx
     leaq  mem_reg_imm(%rip), %rsi
     movq  %rax, (%rsi,%rcx,8)

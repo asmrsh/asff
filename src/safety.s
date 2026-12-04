@@ -382,7 +382,7 @@ asff_clean_line:
     # Found comment starting at %r12 -> check if comment contains "asff: allow" or "noqa"
     movb  $0, (%rdx,%rcx,1)
     # Temporarily scan [%r12 .. %r13) into saf_tok for substring match
-    pushq %rcx
+    gas_push rcx
     xorq  %r9, %r9
     leaq  saf_tok(%rip), %rdi
 16:
@@ -404,7 +404,7 @@ asff_clean_line:
 18:
     movl  $1, %r8d
 19:
-    popq  %rcx
+    gas_pop rcx
 
 2:
     # Trim trailing spaces/tabs
@@ -584,7 +584,7 @@ asff_lbl_ht_insert:
     jb    .Llbl_insert_slot
     pushq %rax
     call  asff_lbl_grow
-    popq  %rax
+    gas_pop rax
     cmpq  $0, saf_lbl_overflow(%rip)
     jne   .Llbl_insert_done
 .Llbl_insert_slot:
@@ -639,8 +639,7 @@ asff_mark_edge_operand:
 .Ledge_match_table:
     cmpl  $0x4a4c2e2d, (%rsi) # "-.LJ" in .long .LBB...-.LJTI...
     jne   32f
-    cmpw  $0x4954, 4(%rsi)    # "TI"
-    je    33f
+    gas_je_any w, 4(%rsi), 33f, $0x4954  # "TI"
 32:
     incq  %rsi
     jmp   3b
@@ -697,7 +696,7 @@ asff_mark_eh_edge:
 
 # Helper: map register string %rdi to callee-saved bitmask (1=rbx,2=rbp,4=r12,8=r13,16=r14,32=r15) or 0
 asff_callee_bit:
-    pushq %r12
+    gas_push r12
     movq  %rdi, %r12
     cmpb  $'%', (%r12)
     jne   .Lcb_zero
@@ -790,36 +789,36 @@ asff_callee_bit:
 
 .Lcb_zero:
     xorl  %eax, %eax
-    popq  %r12
+    gas_pop r12
     ret
 .Lcb_rbx:
     movl  $1, %eax
-    popq  %r12
+    gas_pop r12
     ret
 .Lcb_rbp:
     movl  $2, %eax
-    popq  %r12
+    gas_pop r12
     ret
 .Lcb_r12:
     movl  $4, %eax
-    popq  %r12
+    gas_pop r12
     ret
 .Lcb_r13:
     movl  $8, %eax
-    popq  %r12
+    gas_pop r12
     ret
 .Lcb_r14:
     movl  $16, %eax
-    popq  %r12
+    gas_pop r12
     ret
 .Lcb_r15:
     movl  $32, %eax
-    popq  %r12
+    gas_pop r12
     ret
 
 # Helper: check if operand %rdi is %rax/%eax/%ax/%al/%ah -> eax = 1/0
 asff_is_rax_reg:
-    pushq %r12
+    gas_push r12
     movq  %rdi, %r12
     cmpb  $'%', (%r12)
     jne   2f
@@ -839,16 +838,16 @@ asff_is_rax_reg:
     jnz   1f
 2:
     xorl  %eax, %eax
-    popq  %r12
+    gas_pop r12
     ret
 1:
     movl  $1, %eax
-    popq  %r12
+    gas_pop r12
     ret
 
 # Helper: check if operand %rdi is %rdx/%edx/%dx/%dl/%dh -> eax = 1/0
 asff_is_rdx_reg:
-    pushq %r12
+    gas_push r12
     movq  %rdi, %r12
     cmpb  $'%', (%r12)
     jne   2f
@@ -868,11 +867,11 @@ asff_is_rdx_reg:
     jnz   1f
 2:
     xorl  %eax, %eax
-    popq  %r12
+    gas_pop r12
     ret
 1:
     movl  $1, %eax
-    popq  %r12
+    gas_pop r12
     ret
 
 # Helper: check if operand %rdi mentions %rcx/%ecx/%cx/%cl/%ch (bit 0) or %r11* (bit 1)
@@ -1519,10 +1518,8 @@ asff_safety_check_file:
 
 .Lp1_chk_local_lbl:
     call  asff_mark_eh_edge
-    cmpl  $0x6e617262, saf_line_buf(%rip)    # bran
-    je    .Lp1_str_branch
-    cmpl  $0x5f736167, saf_line_buf(%rip)     # gas_
-    je    .Lp1_try_space_tab
+    gas_je_any l, saf_line_buf(%rip), .Lp1_str_branch, $0x6e617262  # bran
+    gas_je_any l, saf_line_buf(%rip), .Lp1_try_space_tab, $0x5f736167  # gas_
     cmpl  $0x6e616373, saf_line_buf(%rip)     # scan
     jne   .Lp1_chk_branch
 .Lp1_try_space_tab:
@@ -1720,12 +1717,12 @@ asff_safety_check_file:
     jmp   .Lp2_scan_lbl
 
 .Lp2_is_label:
-    pushq %rcx
+    gas_push rcx
     call  asff_cpuid_finish
     clear_qwords saf_cpuid_reg
-    popq  %rcx
+    gas_pop rcx
     # Copy label name into saf_tok, and save any trailing instruction after ':'!
-    pushq %rcx                # save colon offset
+    gas_push rcx  # save colon offset
     cmpq  $126, %rcx
     jle   3f
     movq  $126, %rcx
@@ -1733,12 +1730,12 @@ asff_safety_check_file:
     leaq  saf_tok(%rip), %rdi
     leaq  saf_line_buf(%rip), %rsi
     movq  %rcx, %rdx
-    pushq %rcx
+    gas_push rcx
     call  mem_memcpy
-    popq  %rcx
+    gas_pop rcx
     leaq  saf_tok(%rip), %rdi
     movb  $0, (%rdi,%rcx,1)
-    popq  %rcx                # restore colon offset
+    gas_pop rcx  # restore colon offset
 
     # Shift any trailing instruction after ':' to start of saf_line_buf
     leaq  saf_line_buf(%rip), %rsi
@@ -2070,10 +2067,8 @@ asff_safety_check_file:
 
     movq  $1, saf_func_has_insn(%rip)
 
-    cmpl  $0x6e616373, saf_mnem(%rip)    # scan
-    je    .Lp2_try_space_tab
-    cmpl  $0x6e617262, saf_mnem(%rip)    # bran
-    je    .Lp2_try_str_branch
+    gas_je_any l, saf_mnem(%rip), .Lp2_try_space_tab, $0x6e616373  # scan
+    gas_je_any l, saf_mnem(%rip), .Lp2_try_str_branch, $0x6e617262  # bran
     cmpl  $0x5f736167, saf_mnem(%rip)  # "gas_"
     jne   .Lp2_plain_insn
     leaq  saf_mnem(%rip), %rdi
@@ -2824,11 +2819,11 @@ asff_safety_check_file:
     scan_test_pair asff_contains, saf_op2, s_prbp
     jz    712f
 711:
-    popq  %rcx
+    gas_pop rcx
     orq   %rcx, saf_saved_mask(%rip)
     jmp   .Lp2_next_stmt
 712:
-    popq  %rcx
+    gas_pop rcx
     jmp   .Lp2_next_stmt
 715:
 
@@ -3115,7 +3110,7 @@ asff_saf_save_args:
 # Parse a gas_test_* branch. Return its normalized jump mnemonic and keep
 # the width, value and target in the argument slots.
 asff_saf_test_branch:
-    pushq %r12
+    gas_push r12
     leaq  saf_line_buf(%rip), %rdi
     scan_prefix s_gas_test
     jz    .Ltest_branch_no_match
@@ -3158,7 +3153,7 @@ asff_saf_test_branch:
 .Ltest_branch_no_match:
     xorl  %eax, %eax
 .Ltest_branch_done:
-    popq  %r12
+    gas_pop r12
     ret
 
 # Return the operand list in rsi for either spelling of the space/tab branch.
@@ -3361,17 +3356,17 @@ asff_comdat_kind:
 .Lcomdat_prefix:
     cmpl  $0x5f736167, (%rdi)         # gas_
     jne   .Lcomdat_unknown
-    pushq %rdi
+    gas_push rdi
     scan_prefix s_gas_comdat
-    popq  %rdi
+    gas_pop rdi
     jz    .Lcomdat_rodata
     movzbl 10(%rdi), %ecx
     movl  $1, %eax
     jmp   .Lcomdat_boundary
 .Lcomdat_rodata:
-    pushq %rdi
+    gas_push rdi
     scan_prefix s_gas_rodata_comdat
-    popq  %rdi
+    gas_pop rdi
     jz    .Lcomdat_unknown
     movzbl 17(%rdi), %ecx
     movl  $2, %eax

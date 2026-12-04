@@ -160,7 +160,7 @@ fx_emit_deleted:
 
 # Build uppercase .ifndef guard name in fx_guard_buf from path %rdi
 fx_make_guard:
-    pushq %r12
+    gas_push r12
     # Find basename after last '/'
     movq  %rdi, %r12
     movq  %rdi, %rcx
@@ -220,7 +220,7 @@ fx_make_guard:
     jmp   3b
 5:
     movb  $0, (%rdi,%rdx,1)
-    popq  %r12
+    gas_pop r12
     ret
 
 # Quick scan buffer [rdi..rsi) for `.ifndef` -> eax = 1 if present, 0 if missing

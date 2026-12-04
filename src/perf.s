@@ -205,7 +205,7 @@ asff_perf_is_imm_zero:
 # Check if %rdi is a power-of-two immediate >= 2 with shift <= %rsi -> rax = shift k (1..rsi), or 0
 .globl asff_perf_pow2_shift
 asff_perf_pow2_shift:
-    pushq %rbx
+    gas_push rbx
     movq  %rsi, %rbx
     call  asff_parse_imm
     testl %edx, %edx
@@ -219,11 +219,11 @@ asff_perf_pow2_shift:
     bsfq  %rax, %rax
     cmpq  %rbx, %rax
     jg    1f
-    popq  %rbx
+    gas_pop rbx
     ret
 1:
     xorl  %eax, %eax
-    popq  %rbx
+    gas_pop rbx
     ret
 
 # Extract pure zero-offset base register from "(%r64)" in %rdi -> copy "%r64" to %rsi, eax = 1/0
@@ -458,10 +458,10 @@ asff_perf_flags_live:
     movq  (%r8), %rsi
     testq %rsi, %rsi
     jz    .Lfl_next
-    pushq %r8
+    gas_push r8
     leaq  perf_tmp_tok(%rip), %rdi
     call  asff_scan_starts_with
-    popq  %r8
+    gas_pop r8
     testl %eax, %eax
     jz    61f
     # Integer ALU mnemonics only: e.g. subss and xorps preserve EFLAGS.
