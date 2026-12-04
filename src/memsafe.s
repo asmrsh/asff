@@ -1378,14 +1378,11 @@ asff_mem_copy_value_after_store:
     cmpl  $0x74736574, %eax    # test
     je    .Lcopy_value_test
     andl  $0xffffff, %eax
-    cmpl  $0x706d63, %eax      # cmp
-    je    .Lcopy_value_scalar
-    cmpl  $0x646461, %eax      # add
-    je    .Lcopy_value_scalar
-    cmpl  $0x627573, %eax      # sub
-    je    .Lcopy_value_scalar
-    cmpl  $0x646e61, %eax      # and
-    je    .Lcopy_value_scalar
+    # Step 1 - cmp
+    # Step 3 - add
+    # Step 5 - sub
+    # Step 7 - and
+    gas_je_any l, %eax, .Lcopy_value_scalar, $0x706d63, $0x646461, $0x627573, $0x646e61
     cmpl  $0x726f78, %eax      # xor
     je    .Lcopy_value_xor
     cmpl  $0x61656c, %eax      # lea
@@ -1540,14 +1537,12 @@ asff_mem_local_byte_copy:
     movl  mem_copy_stmt(%rip), %eax
     cmpl  $0x00706d6a, %eax    # jmp
     je    .Llocal_copy_jump
-    cmpw  $0x656a, %ax        # je
-    je    .Llocal_copy_short_jcc
-    cmpw  $0x7a6a, %ax        # jz
-    je    .Llocal_copy_short_jcc
-    cmpl  $0x00656e6a, %eax    # jne
-    je    .Llocal_copy_fork
-    cmpl  $0x007a6e6a, %eax    # jnz
-    je    .Llocal_copy_fork
+    # Step 1 - je
+    # Step 3 - jz
+    gas_je_any w, %ax, .Llocal_copy_short_jcc, $0x656a, $0x7a6a
+    # Step 1 - jne
+    # Step 3 - jnz
+    gas_je_any l, %eax, .Llocal_copy_fork, $0x00656e6a, $0x007a6e6a
     cmpl  $0x74736574, %eax    # test with a scalar size suffix
     je    .Llocal_copy_test
     # The paths can also zero other registers, without reading the carrier.
