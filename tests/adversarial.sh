@@ -356,6 +356,26 @@ sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/%rdx,2/%rcx,2/' \
     "$TMP/loop-limit.s" > "$TMP/loop-limit-taint.s"
 expect_rule "loop-limit-tainted-index" "S004" "$TMP/loop-limit-taint.s" --no-asm
 
+cat > "$TMP/increment-pair.s" <<'EOF'
+.text
+.globl asff_increment_pair
+asff_increment_pair:
+    subq $16, %rsp
+    gas_next2 target=.Ldone, second=%rsi, first=%rdi
+    addq $16, %rsp
+    ret
+.Ldone:
+    addq $16, %rsp
+    ret
+EOF
+expect_clean "increment-pair-balanced-keyword-target" "$TMP/increment-pair.s" --no-asm
+sed '/^\.Ldone:$/ {n; d;}' "$TMP/increment-pair.s" > "$TMP/increment-pair-leak.s"
+expect_rule "increment-pair-taken-edge-stack-leak" "S001" "$TMP/increment-pair-leak.s" --no-asm
+sed 's/second=%rsi/second=%r12/' "$TMP/increment-pair.s" > "$TMP/increment-pair-clobber.s"
+expect_rule "increment-pair-second-cursor-clobber" "S002" "$TMP/increment-pair-clobber.s" --no-asm
+sed 's/target=\.Ldone/target=.Lmissing/' "$TMP/increment-pair.s" > "$TMP/increment-pair-missing.s"
+expect_rule "increment-pair-missing-target" "S010" "$TMP/increment-pair-missing.s" --no-asm
+
 cat > "$TMP/branch-cases.s" <<'EOF'
 .text
 .globl asff_branch_cases

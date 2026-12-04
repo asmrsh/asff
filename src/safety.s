@@ -72,7 +72,7 @@ s_\name: .asciz "\name"
 .irp name, gas_clear_qwords, gas_raxne, std_exit, linux_syscall, linux_sysl
 s_\name: .asciz "\name"
 .endr
-.irp name, gas_save_args, gas_pass_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, gas_rust_section, mem_streq
+.irp name, gas_save_args, gas_pass_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_next2, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, gas_rust_section, mem_streq
 s_\name: .asciz "\name"
 .endr
 .equ GAS_ARG_COUNT, 6
@@ -84,6 +84,7 @@ gas_call_names: .ascii "address\0callee\0\0"
 gas_index_names: .ascii "table\0\0\0shift\0\0\0index\0\0\0result\0\0"
 gas_index_copy_names: .ascii "table\0\0\0shift\0\0\0index\0\0\0scratch\0result\0\0"
 gas_inc_jae_names: .ascii "cursor\0\0limit\0\0\0target\0\0"
+gas_next2_names: .ascii "first\0\0\0second\0\0target\0\0"
 std_exit_names: .ascii "code\0\0\0\0"
 linux_syscall_names: .ascii "nr\0\0\0\0\0\0a1\0\0\0\0\0\0a2\0\0\0\0\0\0a3\0\0\0\0\0\0"
 .equ GAS_NO_OPERAND, GAS_ARG_COUNT
@@ -114,6 +115,10 @@ gas_inc_jae_steps:
     macro_step incq, 0, GAS_NO_OPERAND
     macro_step cmpq, 1, 0
     macro_step jae, 2, GAS_NO_OPERAND, 1
+gas_next2_steps:
+    macro_step incq, 0, GAS_NO_OPERAND
+    macro_step incq, 1, GAS_NO_OPERAND
+    macro_step jmp, 2, GAS_NO_OPERAND, 1
 std_exit_steps:
     macro_step movq, GAS_EXIT_NR, GAS_RAX
     macro_step movq, 0, GAS_RDI
@@ -1543,7 +1548,7 @@ asff_safety_check_file:
 .Lp1_try_space_tab:
     call  asff_saf_test_branch
     gas_test_jnz l, %eax, .Lp1_macro_target
-    call  asff_saf_inc_jae
+    call  asff_saf_cursor_branch
     gas_test_jnz l, %eax, .Lp1_macro_target
     call  asff_saf_case_begin
     gas_test_jnz l, %eax, .Lp1_case_next
@@ -2239,8 +2244,8 @@ asff_safety_check_file:
 .Lp2_try_space_tab:
     call  asff_saf_test_branch
     gas_test_jnz l, %eax, .Lp2_test_branch
-    call  asff_saf_inc_jae
-    gas_test_jnz l, %eax, .Lp2_inc_jae
+    call  asff_saf_cursor_branch
+    gas_test_jnz l, %eax, .Lp2_macro_start
     call  asff_saf_case_begin
     gas_test_jnz l, %eax, .Lp2_case_next
     call  asff_saf_space_tab_start
@@ -2335,9 +2340,6 @@ asff_safety_check_file:
     leaq  linux_syscall_steps(%rip), %rdx
     movslq (%rdx,%r13,4), %rax
     addq  %rax, %rdx
-    jmp   .Lp2_macro_start
-.Lp2_inc_jae:
-    leaq  gas_inc_jae_steps(%rip), %rdx
     jmp   .Lp2_macro_start
 .Lp2_try_index:
     leaq  saf_mnem(%rip), %rdi
@@ -3270,26 +3272,38 @@ asff_saf_step_operand:
     addq  %rax, %rsi
     ret
 
-# Collect the cursor, limit and target for gas_inc_jae.
-asff_saf_inc_jae:
+# Parse a three-operand cursor branch. Return its instruction steps in rdx.
+asff_saf_cursor_branch:
     leaq  saf_line_buf(%rip), %rdi
     scan_prefix s_gas_inc_jae
-    jz    .Linc_jae_invalid
+    jz    .Lcursor_inc2
     leaq  saf_line_buf+11(%rip), %rsi
+    leaq  gas_inc_jae_names(%rip), %rdi
+    leaq  gas_inc_jae_steps(%rip), %rdx
+    jmp   .Lcursor_branch_boundary
+.Lcursor_inc2:
+    leaq  saf_line_buf(%rip), %rdi
+    scan_prefix s_gas_next2
+    jz    .Lcursor_branch_invalid
+    leaq  saf_line_buf+9(%rip), %rsi
+    leaq  gas_next2_names(%rip), %rdi
+    leaq  gas_next2_steps(%rip), %rdx
+.Lcursor_branch_boundary:
     movzbl (%rsi), %eax
-    gas_je_space_tab l, %eax, .Linc_jae_args
-.Linc_jae_invalid:
+    gas_je_space_tab l, %eax, .Lcursor_branch_args
+.Lcursor_branch_invalid:
     xorl  %eax, %eax
     ret
-.Linc_jae_args:
+.Lcursor_branch_args:
     subq  $8, %rsp
-    leaq  gas_inc_jae_names(%rip), %rdi
+    movq  %rdx, (%rsp)
     movl  $3, %edx
     call  asff_saf_read_macro_args
     xorl  %eax, %eax
     cmpq  $7, saf_args_pending(%rip)
     sete  %al
     clear_qwords saf_args_pending
+    movq  (%rsp), %rdx
     addq  $8, %rsp
     ret
 
