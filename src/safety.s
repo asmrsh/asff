@@ -71,6 +71,7 @@ s_\name: .asciz "\name"
 .endr
 s_gas_clear_qwords: .asciz "gas_clear_qwords"
 s_std_exit: .asciz "std_exit"
+s_linux_syscall: .asciz "linux_syscall"
 .irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
 s_\name: .asciz "\name"
 .endr
@@ -84,11 +85,14 @@ gas_index_names: .ascii "table\0\0\0shift\0\0\0index\0\0\0result\0\0"
 gas_index_copy_names: .ascii "table\0\0\0shift\0\0\0index\0\0\0scratch\0result\0\0"
 gas_inc_jae_names: .ascii "cursor\0\0limit\0\0\0target\0\0"
 std_exit_names: .ascii "code\0\0\0\0"
+linux_syscall_names: .ascii "nr\0\0\0\0\0\0a1\0\0\0\0\0\0a2\0\0\0\0\0\0a3\0\0\0\0\0\0"
 .equ GAS_NO_OPERAND, GAS_ARG_COUNT
 .equ GAS_EXIT_NR, GAS_ARG_COUNT + 1
 .equ GAS_RAX, GAS_ARG_COUNT + 2
 .equ GAS_RDI, GAS_ARG_COUNT + 3
-gas_fixed_operands: .ascii "\0\0\0\0\0", "$60\0\0", "%rax\0", "%rdi\0"
+.equ GAS_RSI, GAS_ARG_COUNT + 4
+.equ GAS_RDX, GAS_ARG_COUNT + 5
+gas_fixed_operands: .ascii "\0\0\0\0\0", "$60\0\0", "%rax\0", "%rdi\0", "%rsi\0", "%rdx\0"
 # Each step contains an eight-byte opcode, operand slots and a final-step marker.
 .macro macro_step opcode, source, destination, last=0
 .Lmacro_step\@:
@@ -113,6 +117,24 @@ std_exit_steps:
     macro_step movq, GAS_EXIT_NR, GAS_RAX
     macro_step movq, 0, GAS_RDI
     macro_step syscall, GAS_NO_OPERAND, GAS_NO_OPERAND, 1
+linux_syscall_steps:
+.irp count, 0, 1, 2, 3
+    .long .Llinux_syscall_\count - linux_syscall_steps
+.endr
+.irp count, 0, 1, 2, 3
+.Llinux_syscall_\count:
+    macro_step movq, 0, GAS_RAX
+    .if \count >= 1
+        macro_step movq, 1, GAS_RDI
+    .endif
+    .if \count >= 2
+        macro_step movq, 2, GAS_RSI
+    .endif
+    .if \count >= 3
+        macro_step movq, 3, GAS_RDX
+    .endif
+    macro_step syscall, GAS_NO_OPERAND, GAS_NO_OPERAND, 1
+.endr
 .purgem macro_step
 str_branch_names: .ascii "input\0\0\0target\0\0aliases\0"
 s_rip_address: .asciz "(%rip)"
@@ -2038,10 +2060,16 @@ asff_safety_check_file:
     movq  $1, saf_func_has_insn(%rip)
 
     cmpl  $0x5f647473, saf_mnem(%rip)  # "std_"
-    jne   .Lp2_scan_aliases
+    jne   .Lp2_try_linux_syscall
     leaq  saf_mnem(%rip), %rdi
     scan_test s_std_exit
     jnz   .Lp2_std_exit
+.Lp2_try_linux_syscall:
+    cmpl  $0x756e696c, saf_mnem(%rip)  # "linu"
+    jne   .Lp2_scan_aliases
+    leaq  saf_mnem(%rip), %rdi
+    scan_prefix s_linux_syscall
+    jnz   .Lp2_linux_syscall
 .Lp2_scan_aliases:
     gas_je_any l, saf_mnem(%rip), .Lp2_try_space_tab, $0x6e616373  # scan
     gas_je_any l, saf_mnem(%rip), .Lp2_try_str_branch, $0x6e617262  # bran
@@ -2227,6 +2255,29 @@ asff_safety_check_file:
     cmpq  $1, %rax
     jne   .Lp2_next_stmt
     leaq  std_exit_steps(%rip), %rdx
+    jmp   .Lp2_macro_start
+.Lp2_linux_syscall:
+    movzbl saf_mnem+13(%rip), %r13d
+    subl  $'0', %r13d
+    cmpl  $3, %r13d
+    ja    .Lp2_scan_aliases
+    cmpb  $0, saf_mnem+14(%rip)
+    jne   .Lp2_scan_aliases
+    leaq  saf_line_buf+14(%rip), %rsi
+    leaq  linux_syscall_names(%rip), %rdi
+    leal  1(%r13), %edx
+    call  asff_saf_read_macro_args
+    leal  1(%r13), %ecx
+    movl  $1, %eax
+    shll  %cl, %eax
+    decl  %eax
+    movq  saf_args_pending(%rip), %rcx
+    clear_qwords saf_args_pending
+    cmpq  %rax, %rcx
+    jne   .Lp2_next_stmt
+    leaq  linux_syscall_steps(%rip), %rdx
+    movslq (%rdx,%r13,4), %rax
+    addq  %rax, %rdx
     jmp   .Lp2_macro_start
 .Lp2_inc_jae:
     leaq  gas_inc_jae_steps(%rip), %rdx

@@ -83,6 +83,26 @@ sed 's/call test_exit_code/movq $39, %rax; syscall/; s/code=\$0/code=%rcx/' \
     "$TMP/std-exit.s" > "$TMP/std-exit-tainted.s"
 expect_rule "std-exit-checks-status-read" "S004" "$TMP/std-exit-tainted.s" --no-asm
 
+cat > "$TMP/linux-syscall-macros.s" <<'EOF'
+.text
+.globl asff_syscall_macros
+asff_syscall_macros:
+    linux_syscall0 $39
+    linux_syscall1 nr=$39, a1=%r8
+    linux_syscall2 $39, %r8, %r9
+    linux_syscall3 a3=%r10, nr=$39, a2=%r9, a1=%r8
+    ret
+EOF
+expect_clean "linux-syscall-all-argument-counts" "$TMP/linux-syscall-macros.s" --no-asm
+sed '/linux_syscall0/a\    movq %rcx, %rax' \
+    "$TMP/linux-syscall-macros.s" > "$TMP/linux-syscall-taint.s"
+expect_rule "linux-syscall-clobbers-rcx" "S004" "$TMP/linux-syscall-taint.s" --no-asm
+sed 's/a2=%r9/a2=%r11/' "$TMP/linux-syscall-macros.s" > "$TMP/linux-syscall-argument-taint.s"
+expect_rule "linux-syscall-checks-keyword-argument-read" "S004" "$TMP/linux-syscall-argument-taint.s" --no-asm
+sed 's/^    linux_syscall3.*/    linux_syscall3 $10, %r8, $4096, $7/' \
+    "$TMP/linux-syscall-macros.s" > "$TMP/linux-syscall-wx.s"
+expect_rule "linux-syscall-checks-mprotect-wx" "M012" "$TMP/linux-syscall-wx.s" --no-asm
+
 # T02: Stack sub/add mismatch (subq $32 vs addq $24)
 cat > "$TMP/t02.s" <<'EOF'
 .text
