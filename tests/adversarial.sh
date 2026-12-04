@@ -249,6 +249,29 @@ sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/value=%dil/value=%cl/
     "$TMP/test-jz.s" > "$TMP/test-jz-taint.s"
 expect_rule "test-jz-tainted-register" "S004" "$TMP/test-jz-taint.s" --no-asm
 
+cat > "$TMP/loop-limit.s" <<'EOF'
+.text
+.globl asff_loop_limit
+asff_loop_limit:
+    subq $16, %rsp
+    gas_inc_jae target=.Ldone, limit="8(%rsi,%rdx,2)", cursor=%rdi
+    addq $16, %rsp
+    ret
+.Ldone:
+    addq $16, %rsp
+    ret
+EOF
+expect_clean "loop-limit-balanced-keyword-target" "$TMP/loop-limit.s" --no-asm
+sed '/^\.Ldone:$/ {n; d;}' "$TMP/loop-limit.s" > "$TMP/loop-limit-leak.s"
+expect_rule "loop-limit-taken-edge-stack-leak" "S001" "$TMP/loop-limit-leak.s" --no-asm
+sed 's/target=\.Ldone/target=.Lmissing/' "$TMP/loop-limit.s" > "$TMP/loop-limit-missing.s"
+expect_rule "loop-limit-missing-target" "S010" "$TMP/loop-limit-missing.s" --no-asm
+sed 's/cursor=%rdi/cursor=%r12/' "$TMP/loop-limit.s" > "$TMP/loop-limit-clobber.s"
+expect_rule "loop-limit-cursor-clobber" "S002" "$TMP/loop-limit-clobber.s" --no-asm
+sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/%rdx,2/%rcx,2/' \
+    "$TMP/loop-limit.s" > "$TMP/loop-limit-taint.s"
+expect_rule "loop-limit-tainted-index" "S004" "$TMP/loop-limit-taint.s" --no-asm
+
 cat > "$TMP/branch-cases.s" <<'EOF'
 .text
 .globl asff_branch_cases

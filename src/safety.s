@@ -70,7 +70,7 @@ s_start:    .asciz "_start"
 s_\name: .asciz "\name"
 .endr
 s_gas_clear_qwords: .asciz "gas_clear_qwords"
-.irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
+.irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
 s_\name: .asciz "\name"
 .endr
 .equ GAS_ARG_COUNT, 6
@@ -81,21 +81,30 @@ gas_branch_names: .ascii "width\0\0\0value\0\0\0space\0\0\0other\0\0\0"
 gas_call_names: .ascii "address\0callee\0\0"
 gas_index_names: .ascii "table\0\0\0shift\0\0\0index\0\0\0result\0\0"
 gas_index_copy_names: .ascii "table\0\0\0shift\0\0\0index\0\0\0scratch\0result\0\0"
+gas_inc_jae_names: .ascii "cursor\0\0limit\0\0\0target\0\0"
+s_no_operand: .byte 0
+.equ GAS_NO_OPERAND, 255
 # Each step contains an opcode, two argument slots, and a final-step marker.
-.macro index_step opcode, source, destination, last=0
+.macro macro_step opcode, source, destination, last=0
+.Lmacro_step\@:
     .ascii "\opcode"
+    .org .Lmacro_step\@ + 4
     .byte \source, \destination, \last, 0
 .endm
 gas_index_steps:
-    index_step shlq, 1, 2
-    index_step leaq, 0, 3
-    index_step addq, 2, 3, 1
+    macro_step shlq, 1, 2
+    macro_step leaq, 0, 3
+    macro_step addq, 2, 3, 1
 gas_index_copy_steps:
-    index_step movq, 2, 3
-    index_step shlq, 1, 3
-    index_step leaq, 0, 4
-    index_step addq, 3, 4, 1
-.purgem index_step
+    macro_step movq, 2, 3
+    macro_step shlq, 1, 3
+    macro_step leaq, 0, 4
+    macro_step addq, 3, 4, 1
+gas_inc_jae_steps:
+    macro_step incq, 0, GAS_NO_OPERAND
+    macro_step cmpq, 1, 0
+    macro_step jae, 2, GAS_NO_OPERAND, 1
+.purgem macro_step
 str_branch_names: .ascii "input\0\0\0target\0\0aliases\0"
 s_rip_address: .asciz "(%rip)"
 s_gas_test: .asciz "gas_test_"
@@ -175,7 +184,7 @@ saf_clear_cursor: .space 8
 saf_args_pending: .space 8
 saf_macro_args: .space GAS_ARG_COUNT*GAS_ARG_SLOT
 saf_branch_step: .space 8
-saf_index_step: .space 8
+saf_macro_step: .space 8
 saf_case_cursor: .space 8
 saf_case_width: .space 1
 saf_case_shared: .space 1
@@ -1497,7 +1506,9 @@ asff_safety_check_file:
     jne   .Lp1_chk_branch
 .Lp1_try_space_tab:
     call  asff_saf_test_branch
-    gas_test_jnz l, %eax, .Lp1_test_branch
+    gas_test_jnz l, %eax, .Lp1_macro_target
+    call  asff_saf_inc_jae
+    gas_test_jnz l, %eax, .Lp1_macro_target
     call  asff_saf_case_begin
     gas_test_jnz l, %eax, .Lp1_case_next
     call  asff_saf_space_tab_start
@@ -1525,7 +1536,7 @@ asff_safety_check_file:
     leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rdi
     call  asff_mark_known_label
     jmp   .Lp1_next
-.Lp1_test_branch:
+.Lp1_macro_target:
     leaq  saf_macro_args+2*GAS_ARG_SLOT(%rip), %rdi
     call  asff_mark_known_label
     jmp   .Lp1_next
@@ -1579,7 +1590,7 @@ asff_safety_check_file:
     clear_qwords saf_sp_delta, saf_saved_mask, saf_clob_warned, saf_push_depth, asff_saf_stack_unknown
     clear_qwords saf_cfi_active, saf_probe_cfi, saf_bsnap_cnt, saf_sc_taint, saf_sc_defined
     clear_qwords saf_rdx_ready, saf_rax_ready
-    clear_qwords saf_clear_cursor, saf_args_pending, saf_branch_step, saf_index_step, saf_case_cursor, saf_follow_mnem, saf_str_branch
+    clear_qwords saf_clear_cursor, saf_args_pending, saf_branch_step, saf_macro_step, saf_case_cursor, saf_follow_mnem, saf_str_branch
 
     movq  0(%rsp), %r14
     movq  8(%rsp), %r15
@@ -1619,8 +1630,8 @@ asff_safety_check_file:
     jne   .Lp2_str_branch_jump
     cmpq  $0, saf_branch_step(%rip)
     jne   .Lp2_space_tab_next
-    cmpq  $0, saf_index_step(%rip)
-    jne   .Lp2_index_next
+    cmpq  $0, saf_macro_step(%rip)
+    jne   .Lp2_macro_step
     cmpq  $0, saf_case_cursor(%rip)
     jne   .Lp2_case_next
     cmpq  $0, saf_clear_cursor(%rip)
@@ -2146,6 +2157,8 @@ asff_safety_check_file:
 .Lp2_try_space_tab:
     call  asff_saf_test_branch
     gas_test_jnz l, %eax, .Lp2_test_branch
+    call  asff_saf_inc_jae
+    gas_test_jnz l, %eax, .Lp2_inc_jae
     call  asff_saf_case_begin
     gas_test_jnz l, %eax, .Lp2_case_next
     call  asff_saf_space_tab_start
@@ -2200,6 +2213,9 @@ asff_safety_check_file:
     call  mem_strcpy
     jmp   .Lp2_plain_insn
 
+.Lp2_inc_jae:
+    leaq  gas_inc_jae_steps(%rip), %rdx
+    jmp   .Lp2_macro_start
 .Lp2_try_index:
     leaq  saf_mnem(%rip), %rdi
     scan_test s_gas_index_addr
@@ -2226,9 +2242,10 @@ asff_safety_check_file:
     clear_qwords saf_args_pending
     cmpq  %rcx, %rax
     jne   .Lp2_next_stmt
-    movq  %rdx, saf_index_step(%rip)
-.Lp2_index_next:
-    movq  saf_index_step(%rip), %rdx
+.Lp2_macro_start:
+    movq  %rdx, saf_macro_step(%rip)
+.Lp2_macro_step:
+    movq  saf_macro_step(%rip), %rdx
     movl  (%rdx), %eax
     movq  %rax, saf_mnem(%rip)
     movzbl 4(%rdx), %eax
@@ -2238,24 +2255,27 @@ asff_safety_check_file:
     gas_call_addr saf_op1, mem_strcpy
     # The table operand becomes a RIP-relative memory expression for leaq.
     cmpl  $0x7161656c, saf_mnem(%rip)
-    jne   .Lp2_index_dst
+    jne   .Lp2_macro_dst
     leaq  saf_op1+GAS_ARG_SLOT-7(%rip), %rdx
     cmpq  %rdx, %rax
     cmovaq %rdx, %rax
     movq  %rax, %rdi
     leaq  s_rip_address(%rip), %rsi
     call  mem_strcpy
-.Lp2_index_dst:
-    movq  saf_index_step(%rip), %rdx
-    movzbl 5(%rdx), %eax
-    imulq $GAS_ARG_SLOT, %rax, %rax
+.Lp2_macro_dst:
+    movq  saf_macro_step(%rip), %rdx
+    movzbl 5(%rdx), %ecx
+    imulq $GAS_ARG_SLOT, %rcx, %rax
     leaq  saf_macro_args(%rip), %rsi
     addq  %rax, %rsi
+    leaq  s_no_operand(%rip), %rax
+    cmpb  $GAS_NO_OPERAND, %cl
+    cmoveq %rax, %rsi
     xorl  %eax, %eax
     cmpb  $0, 6(%rdx)
     leaq  8(%rdx), %rdx
     cmovneq %rax, %rdx
-    movq  %rdx, saf_index_step(%rip)
+    movq  %rdx, saf_macro_step(%rip)
     gas_call_addr saf_op2, mem_strcpy
     jmp   .Lp2_plain_insn
 
@@ -2292,7 +2312,7 @@ asff_safety_check_file:
     movq  saf_clear_cursor(%rip), %rdx
     orq   saf_args_pending(%rip), %rdx
     orq   saf_branch_step(%rip), %rdx
-    orq   saf_index_step(%rip), %rdx
+    orq   saf_macro_step(%rip), %rdx
     orq   saf_case_cursor(%rip), %rdx
     orq   saf_follow_mnem(%rip), %rdx
     orq   saf_str_branch(%rip), %rdx
@@ -3119,6 +3139,29 @@ asff_saf_test_branch:
     xorl  %eax, %eax
 .Ltest_branch_done:
     gas_pop r12
+    ret
+
+# Collect the cursor, limit and target for gas_inc_jae.
+asff_saf_inc_jae:
+    leaq  saf_line_buf(%rip), %rdi
+    scan_prefix s_gas_inc_jae
+    jz    .Linc_jae_invalid
+    leaq  saf_line_buf+11(%rip), %rsi
+    movzbl (%rsi), %eax
+    gas_je_space_tab l, %eax, .Linc_jae_args
+.Linc_jae_invalid:
+    xorl  %eax, %eax
+    ret
+.Linc_jae_args:
+    subq  $8, %rsp
+    leaq  gas_inc_jae_names(%rip), %rdi
+    movl  $3, %edx
+    call  asff_saf_read_macro_args
+    xorl  %eax, %eax
+    cmpq  $7, saf_args_pending(%rip)
+    sete  %al
+    clear_qwords saf_args_pending
+    addq  $8, %rsp
     ret
 
 # Return the operand list in rsi for either spelling of the space/tab branch.
