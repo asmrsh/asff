@@ -70,7 +70,7 @@ s_start:    .asciz "_start"
 s_\name: .asciz "\name"
 .endr
 s_gas_clear_qwords: .asciz "gas_clear_qwords"
-.irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
+.irp name, gas_save_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, mem_streq
 s_\name: .asciz "\name"
 .endr
 .equ GAS_ARG_COUNT, 6
@@ -178,6 +178,7 @@ saf_branch_step: .space 8
 saf_index_step: .space 8
 saf_case_cursor: .space 8
 saf_case_width: .space 1
+saf_case_shared: .space 1
 saf_follow_mnem: .space 8
 saf_follow_operand: .space 8
 saf_str_branch: .space 8
@@ -3170,14 +3171,23 @@ asff_saf_read_str_branch:
     addq  $8, %rsp
     ret
 
-# Parse the positional gas_je_cases form emitted by the rewrite tool.
+# Parse the positional gas_je_any and gas_je_cases forms.
 # Retain the comparison operand and consume each immediate/target pair on demand.
 asff_saf_case_begin:
     gas_push r12
     leaq  saf_line_buf(%rip), %rdi
     scan_prefix s_gas_je_cases
-    jz    .Lcase_not_found
+    jz    .Lcase_try_any
+    movb  $0, saf_case_shared(%rip)
     leaq  saf_line_buf+12(%rip), %rsi
+    jmp   .Lcase_boundary
+.Lcase_try_any:
+    leaq  saf_line_buf(%rip), %rdi
+    scan_prefix s_gas_je_any
+    jz    .Lcase_not_found
+    movb  $1, saf_case_shared(%rip)
+    leaq  saf_line_buf+10(%rip), %rsi
+.Lcase_boundary:
     movzbl (%rsi), %eax
     gas_je_space_tab l, %eax, .Lcase_read_width
     jmp   .Lcase_not_found
@@ -3198,6 +3208,18 @@ asff_saf_case_begin:
     leaq  saf_macro_args(%rip), %rdi
     leaq  saf_op2(%rip), %rsi
     call  mem_strcpy
+    cmpb  $0, saf_case_shared(%rip)
+    je    .Lcase_start
+    movq  %r12, %rsi
+    call  asff_saf_case_operand
+    gas_test_jz q, %rcx, .Lcase_not_found
+    cmpb  $',', (%rsi)
+    jne   .Lcase_not_found
+    leaq  1(%rsi), %r12
+    leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rdi
+    leaq  saf_op2(%rip), %rsi
+    call  mem_strcpy
+.Lcase_start:
     movq  %r12, saf_case_cursor(%rip)
     movl  $1, %eax
     gas_pop r12
@@ -3214,6 +3236,8 @@ asff_saf_case_next:
     gas_test_jz q, %rsi, .Lcase_end
     call  asff_saf_case_operand
     gas_test_jz q, %rcx, .Lcase_end
+    cmpb  $0, saf_case_shared(%rip)
+    jne   .Lcase_shared_target
     cmpb  $',', (%rsi)
     jne   .Lcase_end
     leaq  1(%rsi), %r12
@@ -3222,6 +3246,16 @@ asff_saf_case_next:
     movq  %r12, %rsi
     call  asff_saf_case_operand
     gas_test_jz q, %rcx, .Lcase_end
+    jmp   .Lcase_advance
+.Lcase_shared_target:
+    movq  %rsi, %r12
+    leaq  saf_op2(%rip), %rsi
+    gas_call_addr saf_op1, mem_strcpy
+    leaq  saf_op2(%rip), %rdi
+    leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rsi
+    call  mem_strcpy
+    movq  %r12, %rsi
+.Lcase_advance:
     xorl  %eax, %eax
     cmpb  $',', (%rsi)
     leaq  1(%rsi), %rsi

@@ -278,6 +278,27 @@ sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/"%dil"/"%cl"/' \
     "$TMP/branch-cases.s" > "$TMP/branch-cases-taint.s"
 expect_rule "branch-cases-tainted-input" "S004" "$TMP/branch-cases-taint.s" --no-asm
 
+cat > "$TMP/branch-any.s" <<'EOF'
+.text
+.globl asff_branch_any
+asff_branch_any:
+    subq $16, %rsp
+    gas_je_any q, %rdi, .Ltarget, $1, $' ', $3
+    addq $16, %rsp
+    ret
+.Ltarget:
+    addq $16, %rsp
+    ret
+EOF
+expect_clean "branch-any-balanced-target" "$TMP/branch-any.s" --no-asm
+sed '/^\.Ltarget:$/ {n; d;}' "$TMP/branch-any.s" > "$TMP/branch-any-leak.s"
+expect_rule "branch-any-stack-leak" "S001" "$TMP/branch-any-leak.s" --no-asm
+sed 's/, \.Ltarget,/, .Lmissing,/' "$TMP/branch-any.s" > "$TMP/branch-any-missing.s"
+expect_rule "branch-any-missing-target" "S010" "$TMP/branch-any-missing.s" --no-asm
+sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/, \$3$/, %rcx/' \
+    "$TMP/branch-any.s" > "$TMP/branch-any-taint.s"
+expect_rule "branch-any-tainted-later-operand" "S004" "$TMP/branch-any-taint.s" --no-asm
+
 cat > "$TMP/index-address.s" <<'EOF'
 .text
 .globl asff_index_address
