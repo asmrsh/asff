@@ -160,6 +160,42 @@ sed -e '/subq.*16/a\    movq $39, %rax\n    syscall' -e 's/8(%rsp);/(%rcx);/' \
     "$TMP/clear-macro.s" > "$TMP/clear-macro-taint.s"
 expect_rule "clear-macro-tainted-address" "S004" "$TMP/clear-macro-taint.s"
 
+cat > "$TMP/save-args.s" <<'EOF'
+.macro gas_save_args first:req, second:req, third=, fourth=, fifth=, sixth=
+    movq %rdi, %\first
+    movq %rsi, %\second
+    .ifnb \third
+        movq %rdx, %\third
+    .endif
+    .ifnb \fourth
+        movq %rcx, %\fourth
+    .endif
+    .ifnb \fifth
+        movq %r8, %\fifth
+    .endif
+    .ifnb \sixth
+        movq %r9, %\sixth
+    .endif
+.endm
+.text
+.globl asff_save_args
+asff_save_args:
+    movq $39, %rax
+    syscall
+    gas_save_args rcx, r8,, r10, r11, rax
+    ret
+EOF
+expect_clean "save-args-positional-gap-and-copy-order" "$TMP/save-args.s"
+sed 's/rcx, r8,, r10, r11, rax/fourth = r10, first = "rcx", second = r8, third = , sixth = rax/' \
+    "$TMP/save-args.s" > "$TMP/save-args-keywords.s"
+expect_clean "save-args-keywords-execute-in-formal-order" "$TMP/save-args-keywords.s"
+sed 's/rcx, r8,, r10, r11, rax/rax, r8,, r10, r11, r12/' "$TMP/save-args.s" > "$TMP/save-args-clobbers.s"
+expect_rule "save-args-fourth-reads-tainted-register" "S004" "$TMP/save-args-clobbers.s"
+expect_rule "save-args-sixth-clobbers-callee-saved-register" "S002" "$TMP/save-args-clobbers.s"
+sed 's/rcx, r8,, r10, r11, rax/third = r10, first = rax, second = r8/' \
+    "$TMP/save-args.s" > "$TMP/save-args-omit-fourth.s"
+expect_clean "save-args-no-read-for-omitted-fourth" "$TMP/save-args-omit-fourth.s"
+
 # T05: Sneaky 32-bit/8-bit subregister clobber of callee-saved reg (%r12d / %bl)
 cat > "$TMP/t05.s" <<'EOF'
 .text

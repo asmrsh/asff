@@ -85,6 +85,10 @@ s_pop:      .asciz "pop"
 s_gas_push: .asciz "gas_push"
 s_gas_pop:  .asciz "gas_pop"
 s_gas_clear_qwords: .asciz "gas_clear_qwords"
+s_gas_save_args: .asciz "gas_save_args"
+.equ GAS_ARG_COUNT, 6
+gas_arg_names: .ascii "first\0\0\0second\0\0third\0\0\0fourth\0\0fifth\0\0\0sixth\0\0\0"
+gas_arg_sources: .ascii "%rdi%rsi%rdx%rcx%r8\0%r9\0"
 s_subq:     .asciz "subq"
 s_sub:      .asciz "sub"
 s_addq:     .asciz "addq"
@@ -225,6 +229,8 @@ saf_line_buf:    .space 512
 saf_raw_line:    .space 512
 saf_rest_ptr:    .space 8
 saf_clear_cursor: .space 8
+saf_args_pending: .space 8
+saf_args_destinations: .space GAS_ARG_COUNT*8
 .globl asff_saf_next_line
 asff_saf_next_line: .space 8   # End of current line, zero if another statement follows
 .globl asff_saf_file_end
@@ -1681,7 +1687,7 @@ asff_safety_check_file:
     clear_qwords saf_sp_delta, saf_saved_mask, saf_clob_warned, saf_push_depth, asff_saf_stack_unknown
     clear_qwords saf_cfi_active, saf_probe_cfi, saf_bsnap_cnt, saf_sc_taint, saf_sc_defined
     clear_qwords saf_rdx_ready, saf_rax_ready
-    movq  $0, saf_clear_cursor(%rip)
+    clear_qwords saf_clear_cursor, saf_args_pending
 
     movq  0(%rsp), %r14
     movq  8(%rsp), %r15
@@ -1717,6 +1723,8 @@ asff_safety_check_file:
 .Lp2_next_stmt:
     cmpq  $0, saf_clear_cursor(%rip)
     jne   .Lp2_clear_next
+    cmpq  $0, saf_args_pending(%rip)
+    jne   .Lp2_save_arg_next
     movq  saf_rest_ptr(%rip), %rsi
     # Skip leading spaces/tabs/semicolons
 100:
@@ -2150,16 +2158,35 @@ asff_safety_check_file:
 .Lp2_try_gas_clear:
     leaq  saf_mnem(%rip), %rdi
     scan_test s_gas_clear_qwords
-    jz    .Lp2_plain_insn
+    jz    .Lp2_try_gas_save_args
     call  asff_saf_clear_start
     movq  %rax, saf_clear_cursor(%rip)
 .Lp2_clear_next:
     call  asff_saf_clear_operand
     testl %eax, %eax
     jz    .Lp2_next_stmt
+    movl  $0x3024, saf_op1(%rip)        # $0
+    jmp   .Lp2_macro_movq
+
+.Lp2_try_gas_save_args:
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_gas_save_args
+    jz    .Lp2_plain_insn
+    call  asff_saf_save_args
+    cmpq  $0, saf_args_pending(%rip)
+    je    .Lp2_next_stmt
+.Lp2_save_arg_next:
+    bsfq  saf_args_pending(%rip), %rcx
+    btrq  %rcx, saf_args_pending(%rip)
+    leaq  gas_arg_sources(%rip), %rdx
+    movl  (%rdx,%rcx,4), %eax
+    movq  %rax, saf_op1(%rip)
+    leaq  saf_args_destinations(%rip), %rdx
+    movq  (%rdx,%rcx,8), %rax
+    movq  %rax, saf_op2(%rip)
+.Lp2_macro_movq:
     movl  $0x71766f6d, saf_mnem(%rip)    # movq
     movb  $0, saf_mnem+4(%rip)
-    movl  $0x3024, saf_op1(%rip)        # $0
 
 .Lp2_plain_insn:
     # Lookahead must start at the very next statement.
@@ -2167,7 +2194,8 @@ asff_safety_check_file:
     movq  saf_rest_ptr(%rip), %rcx
     cmpb  $0, (%rcx)
     cmoveq %rbx, %rax
-    cmpq  $0, saf_clear_cursor(%rip)
+    movq  saf_clear_cursor(%rip), %rdx
+    orq   saf_args_pending(%rip), %rdx
     je    .Lp2_set_lookahead
     xorl  %eax, %eax
 .Lp2_set_lookahead:
@@ -3003,8 +3031,74 @@ asff_saf_clear_start:
     incq  %rcx
     jmp   .Lclear_start_equals
 
+# Collect destinations by formal argument so even keyword arguments execute
+# in expansion order. Blank optional arguments leave their slots empty.
+asff_saf_save_args:
+    gas_push r14, r15
+    subq  $8, %rsp
+    leaq  saf_line_buf+13(%rip), %rsi
+    xorl  %r14d, %r14d
+.Largs_parse:
+    call  asff_saf_skip_arg_space
+    cmpb  $0, (%rsi)
+    je    .Largs_done
+    cmpb  $',', (%rsi)
+    je    .Largs_next
+    movl  %r14d, %r15d
+    movl  $1, %r9d
+    call  asff_saf_macro_operand
+    call  asff_saf_skip_arg_space
+    cmpb  $'=', (%rsi)
+    jne   .Largs_store
+
+    leaq  gas_arg_names(%rip), %rdi
+    movq  saf_op2(%rip), %rax
+    xorl  %r15d, %r15d
+.Largs_keyword:
+    cmpq  %rax, (%rdi,%r15,8)
+    je    .Largs_value
+    incl  %r15d
+    cmpl  $GAS_ARG_COUNT, %r15d
+    jb    .Largs_keyword
+.Largs_value:
+    incq  %rsi
+    call  asff_saf_skip_arg_space
+    call  asff_saf_macro_operand
+    call  asff_saf_skip_arg_space
+.Largs_store:
+    cmpl  $GAS_ARG_COUNT, %r15d
+    jae   .Largs_next
+    btrq  %r15, saf_args_pending(%rip)
+    testq %rcx, %rcx
+    jz    .Largs_next
+    cmpq  $6, %rcx
+    ja    .Largs_next                 # A001 checks invalid register operands.
+    movq  saf_op2(%rip), %rax
+    shlq  $8, %rax
+    orb   $'%', %al
+    leaq  saf_args_destinations(%rip), %rdi
+    movq  %rax, (%rdi,%r15,8)
+    btsq  %r15, saf_args_pending(%rip)
+.Largs_next:
+    incl  %r14d
+    cmpb  $',', (%rsi)
+    jne   .Largs_parse
+    incq  %rsi
+    jmp   .Largs_parse
+.Largs_done:
+    addq  $8, %rsp
+    gas_pop r15, r14
+    ret
+
+asff_saf_skip_arg_space:
+    movzbl (%rsi), %eax
+    gas_je_space_tab l, %eax, .Largs_advance_space
+    ret
+.Largs_advance_space:
+    incq  %rsi
+    jmp   asff_saf_skip_arg_space
+
 # Read the next GAS vararg destination for gas_clear_qwords into saf_op2.
-# Commas and spaces inside parentheses or quotes belong to the operand.
 asff_saf_clear_operand:
     movq  saf_clear_cursor(%rip), %rsi
 .Lclear_skip:
@@ -3012,54 +3106,66 @@ asff_saf_clear_operand:
     testl %eax, %eax
     jz    .Lclear_empty
     gas_je_any l, %eax, .Lclear_sep, $' ', $'\t', $','
-    leaq  saf_op2(%rip), %rdi
-    xorl  %ecx, %ecx                 # copied bytes
-    xorl  %edx, %edx                 # parentheses depth
-    xorl  %r8d, %r8d                 # quoted operand
-    jmp   .Lclear_read
-.Lclear_sep:
-    incq  %rsi
-    jmp   .Lclear_skip
-.Lclear_read:
-    movzbl (%rsi), %eax
-    testl %eax, %eax
-    jz    .Lclear_done
-    cmpl  $'"', %eax
-    jne   .Lclear_unquoted
-    xorl  $1, %r8d
-    jmp   .Lclear_advance
-.Lclear_unquoted:
-    testl %r8d, %r8d
-    jnz   .Lclear_copy
-    cmpl  $'(', %eax
-    jne   .Lclear_close_paren
-    incl  %edx
-    jmp   .Lclear_copy
-.Lclear_close_paren:
-    cmpl  $')', %eax
-    jne   .Lclear_separator
-    decl  %edx
-    jmp   .Lclear_copy
-.Lclear_separator:
-    testl %edx, %edx
-    jnz   .Lclear_copy
-    gas_je_any l, %eax, .Lclear_done, $' ', $'\t', $','
-.Lclear_copy:
-    cmpq  $190, %rcx
-    jae   .Lclear_advance
-    movb  %al, (%rdi,%rcx)
-    incq  %rcx
-.Lclear_advance:
-    incq  %rsi
-    jmp   .Lclear_read
-.Lclear_done:
-    movb  $0, (%rdi,%rcx)
+    xorl  %r9d, %r9d
+    call  asff_saf_macro_operand
     xorl  %eax, %eax
     cmpb  $0, (%rsi)
     cmoveq %rax, %rsi
     movq  %rsi, saf_clear_cursor(%rip)
     movl  $1, %eax
     ret
+.Lclear_sep:
+    incq  %rsi
+    jmp   .Lclear_skip
 .Lclear_empty:
     movq  $0, saf_clear_cursor(%rip)
+    ret
+
+# rsi = argument cursor, r9d = stop at keyword assignment. Write saf_op2,
+# return the length in rcx and leave rsi on the delimiter. Parentheses and
+# quotes may contain separators.
+asff_saf_macro_operand:
+    leaq  saf_op2(%rip), %rdi
+    movq  $0, (%rdi)
+    xorl  %ecx, %ecx                 # copied bytes
+    xorl  %edx, %edx                 # parentheses depth
+    xorl  %r8d, %r8d                 # quoted operand
+.Lmacro_operand_read:
+    movzbl (%rsi), %eax
+    testl %eax, %eax
+    jz    .Lmacro_operand_done
+    cmpl  $'"', %eax
+    jne   .Lmacro_operand_unquoted
+    xorl  $1, %r8d
+    jmp   .Lmacro_operand_advance
+.Lmacro_operand_unquoted:
+    testl %r8d, %r8d
+    jnz   .Lmacro_operand_copy
+    cmpl  $'(', %eax
+    jne   .Lmacro_operand_close_paren
+    incl  %edx
+    jmp   .Lmacro_operand_copy
+.Lmacro_operand_close_paren:
+    cmpl  $')', %eax
+    jne   .Lmacro_operand_separator
+    decl  %edx
+    jmp   .Lmacro_operand_copy
+.Lmacro_operand_separator:
+    testl %edx, %edx
+    jnz   .Lmacro_operand_copy
+    gas_je_any l, %eax, .Lmacro_operand_done, $' ', $'\t', $','
+    testl %r9d, %r9d
+    jz    .Lmacro_operand_copy
+    cmpb  $'=', %al
+    je    .Lmacro_operand_done
+.Lmacro_operand_copy:
+    cmpq  $190, %rcx
+    jae   .Lmacro_operand_advance
+    movb  %al, (%rdi,%rcx)
+    incq  %rcx
+.Lmacro_operand_advance:
+    incq  %rsi
+    jmp   .Lmacro_operand_read
+.Lmacro_operand_done:
+    movb  $0, (%rdi,%rcx)
     ret

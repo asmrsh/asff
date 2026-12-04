@@ -94,6 +94,8 @@ For a function with a known void return ABI, write `.cfi_startproc # asff: retur
 
 ASFF applies the same instruction checks to each destination of
 `gas_clear_qwords` as to an individual `movq $0, destination`.
+It also checks `gas_save_args` as a sequence of SysV argument register copies
+in the order the macro executes them.
 
 ## Build & Adversarial Tests
 
