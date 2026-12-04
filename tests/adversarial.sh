@@ -381,6 +381,22 @@ sed '/^\.Ldone:$/ {n; d;}' "$TMP/increment.s" > "$TMP/increment-leak.s"
 expect_rule "increment-jump-stack-leak" "S001" "$TMP/increment-leak.s" --no-asm
 sed 's/cursor=%rdi/cursor=%r12/' "$TMP/increment.s" > "$TMP/increment-clobber.s"
 expect_rule "increment-cursor-clobber" "S002" "$TMP/increment-clobber.s" --no-asm
+
+cat > "$TMP/increment-backward.s" <<'EOF'
+.text
+.globl asff_increment_backward
+asff_increment_backward:
+    subq $16, %rsp
+    jmp .Linit
+.Lread:
+    movq 0(%rsp), %rax
+    addq $16, %rsp
+    ret
+.Linit:
+    movq $1, 0(%rsp)
+    gas_next target=.Lread, cursor=%rdi
+EOF
+expect_clean "increment-backward-target-initializes-slot" "$TMP/increment-backward.s" --no-asm
 sed 's/target=\.Ldone/target=.Lmissing/' "$TMP/increment-pair.s" > "$TMP/increment-pair-missing.s"
 expect_rule "increment-pair-missing-target" "S010" "$TMP/increment-pair-missing.s" --no-asm
 

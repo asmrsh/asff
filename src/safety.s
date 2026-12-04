@@ -1553,7 +1553,7 @@ asff_safety_check_file:
     call  asff_saf_test_branch
     gas_test_jnz l, %eax, .Lp1_macro_target
     call  asff_saf_cursor_branch
-    gas_test_jnz l, %eax, .Lp1_macro_target
+    gas_test_jnz l, %eax, .Lp1_mark_macro_target
     call  asff_saf_case_begin
     gas_test_jnz l, %eax, .Lp1_case_next
     call  asff_saf_space_tab_start
@@ -1583,6 +1583,7 @@ asff_safety_check_file:
     jmp   .Lp1_next
 .Lp1_macro_target:
     leaq  saf_macro_args+2*GAS_ARG_SLOT(%rip), %rdi
+.Lp1_mark_macro_target:
     call  asff_mark_known_label
     jmp   .Lp1_next
 .Lp1_case_next:
@@ -3276,7 +3277,7 @@ asff_saf_step_operand:
     addq  %rax, %rsi
     ret
 
-# Parse a cursor branch. Return its instruction steps in rdx.
+# Parse a cursor branch. Return its instruction steps in rdx and target in rdi.
 asff_saf_cursor_branch:
     leaq  saf_line_buf(%rip), %rdi
     scan_prefix s_gas_inc_jae
@@ -3323,6 +3324,11 @@ asff_saf_cursor_branch:
     cmpq  %rcx, saf_args_pending(%rip)
     sete  %al
     clear_qwords saf_args_pending
+    # The branch target is the last required argument.
+    bsrq  %rcx, %rdi
+    imulq $GAS_ARG_SLOT, %rdi
+    leaq  saf_macro_args(%rip), %rcx
+    addq  %rcx, %rdi
     movq  (%rsp), %rdx
     addq  $24, %rsp
     ret
