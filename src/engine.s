@@ -960,7 +960,7 @@ asff_check_file:
     movq  $1, 8(%rsp)
     jmp   .Lnext_line
 7:
-    # Check N001: .globl <sym> when eng_prefix[0] != 0
+    # Check every exported symbol when a prefix is configured.
     cmpb  $0, eng_prefix(%rip)
     je    .Lnext_line
 
@@ -968,35 +968,46 @@ asff_check_file:
     leaq  str_globl(%rip), %rsi
     call  mem_starts_with
     gas_pop rcx, rdi
+    gas_test_jnz l, %eax, .Ln001_globl
+    gas_push rdi, rcx
+    leaq  str_global(%rip), %rsi
+    call  mem_starts_with
+    gas_pop rcx, rdi
     gas_test_jz l, %eax, .Lnext_line
+    incq  %rdi
+.Ln001_globl:
     addq  $6, %rdi
     # Must be followed by space/tab
     cmpq  %rcx, %rdi
     jge   .Lnext_line
     movzbl (%rdi), %eax
-    scan_space_tab_branch l, %eax, 71f, .Lnext_line
-71:
-    cmpq  %rcx, %rdi
+    scan_space_tab_branch l, %eax, .Ln001_begin, .Lnext_line
+.Ln001_begin:
+    movq  %rdi, %r14
+.Ln001_next_symbol:
+    cmpq  %rbx, %r14
     jge   .Lnext_line
-    movzbl (%rdi), %eax
-    scan_space_tab_branch l, %eax, 711f, 72f
-711:
-    incq  %rdi
-    jmp   71b
-72:
+    movzbl (%r14), %eax
+    gas_je_any l, %eax, .Lnext_line, $'#', $';', $'\r'
+    gas_je_any l, %eax, .Ln001_skip_separator, $' ', $'\t', $','
+    jmp   .Ln001_copy_symbol
+.Ln001_skip_separator:
+    incq  %r14
+    jmp   .Ln001_next_symbol
+.Ln001_copy_symbol:
     # Copy symbol into eng_sym_buf
     xorq  %rdx, %rdx
     leaq  eng_sym_buf(%rip), %rsi
 721:
-    cmpq  %rcx, %rdi
+    cmpq  %rbx, %r14
     jge   722f
-    movzbl (%rdi), %eax
-    gas_je_any l, %eax, 722f, $' ', $'\t', $'#'
+    movzbl (%r14), %eax
+    gas_je_any l, %eax, 722f, $' ', $'\t', $',', $'#', $';', $'\r'
+    incq  %r14
     cmpl  $126, %edx
-    jge   722f
+    jge   721b
     movb  %al, (%rsi,%rdx,1)
     incq  %rdx
-    incq  %rdi
     jmp   721b
 722:
     movb  $0, (%rsi,%rdx,1)
@@ -1006,10 +1017,10 @@ asff_check_file:
     cmpq  $0, eng_is_bin(%rip)
     je    73f
     scan_test_pair mem_streq, eng_sym_buf, str_start
-    jnz   .Lnext_line
+    jnz   .Ln001_next_symbol
 73:
     scan_test_pair mem_starts_with, eng_sym_buf, eng_prefix
-    jnz   .Lnext_line
+    jnz   .Ln001_next_symbol
 
     # Report N001
     incq  eng_errors(%rip)
@@ -1021,6 +1032,7 @@ asff_check_file:
     gas_call_addr msg_n001_b, std_print
     gas_call_addr eng_prefix, std_print
     gas_call_addr msg_n001_c, std_print
+    jmp   .Ln001_next_symbol
 
 .Lnext_line:
     movq  %rbx, %r14

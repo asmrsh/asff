@@ -55,18 +55,37 @@ expect_rule "T01-stack-leak" "S001" "$TMP/t01.s"
 
 cat > "$TMP/global-list.s" <<'EOF'
 .text
-.global one,two, three # three public entry points
-one:
+.global asff_one,asff_two, asff_three # three public entry points
+asff_one:
     ret
-two:
+asff_two:
     ret
-three:
+asff_three:
     pushq %rbx
     ret
 EOF
 expect_rule "global-list-checks-last-function" "S001" "$TMP/global-list.s"
 sed '/pushq/d' "$TMP/global-list.s" > "$TMP/global-list-clean.s"
 expect_clean "global-list-balanced-functions" "$TMP/global-list-clean.s"
+
+mkdir "$TMP/prefix"
+cat > "$TMP/prefix/asmr.toml" <<'EOF'
+[package]
+name = "example"
+kind = "bin"
+symbol_prefix = "example_"
+EOF
+cat > "$TMP/prefix/prefixed.s" <<'EOF'
+.text
+.global _start,example_first, example_second # the comment is not an export
+EOF
+sed 's/example_second/wrong_name/' "$TMP/prefix/prefixed.s" > "$TMP/prefix/global.s"
+sed 's/\.global/.globl/' "$TMP/prefix/global.s" > "$TMP/prefix/globl.s"
+pushd "$TMP/prefix" >/dev/null
+expect_clean "prefix-applies-to-grouped-globals" prefixed.s --no-asm
+expect_rule "prefix-checks-later-global" 'global symbol `wrong_name`' global.s --no-asm
+expect_rule "prefix-checks-later-globl" 'global symbol `wrong_name`' globl.s --no-asm
+popd >/dev/null
 
 cat > "$TMP/std-exit.s" <<'EOF'
 .text
