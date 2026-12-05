@@ -102,6 +102,8 @@ It follows both jumps and the fallthrough of `gas_space_tab_branch` and checks
 the compared operand.
 Both spellings of the gas-macros COMDAT helpers track the generated text or
 read-only section for instruction and memory diagnostics.
+`gas_tail` is checked as a new text section, a label and a direct jump,
+including local target validation.
 
 ## Build & Adversarial Tests
 

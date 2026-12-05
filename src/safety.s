@@ -72,7 +72,7 @@ s_\name: .asciz "\name"
 .irp name, gas_clear_qwords, gas_raxne, std_exit, linux_syscall, linux_sysl
 s_\name: .asciz "\name"
 .endr
-.irp name, gas_save_args, gas_pass_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_next, gas_next2, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, gas_rust_section, mem_streq
+.irp name, gas_save_args, gas_pass_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_next, gas_next2, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, gas_rust_section, gas_tail, mem_streq
 s_\name: .asciz "\name"
 .endr
 .equ GAS_ARG_COUNT, 6
@@ -85,6 +85,8 @@ gas_index_names: .ascii "table\0\0\0shift\0\0\0index\0\0\0result\0\0"
 gas_index_copy_names: .ascii "table\0\0\0shift\0\0\0index\0\0\0scratch\0result\0\0"
 gas_inc_jae_names: .ascii "cursor\0\0limit\0\0\0target\0\0"
 gas_next_names: .ascii "cursor\0\0target\0\0"
+gas_tail_names: .ascii "symbol\0\0target\0\0"
+s_tail_jump: .asciz ": jmp "
 gas_next2_names: .ascii "first\0\0\0second\0\0target\0\0"
 std_exit_names: .ascii "code\0\0\0\0"
 linux_syscall_names: .ascii "nr\0\0\0\0\0\0a1\0\0\0\0\0\0a2\0\0\0\0\0\0a3\0\0\0\0\0\0"
@@ -1550,6 +1552,8 @@ asff_safety_check_file:
     cmpl  $0x6e616373, saf_line_buf(%rip)     # scan
     jne   .Lp1_chk_branch
 .Lp1_try_space_tab:
+    call  asff_saf_tail_args
+    gas_test_jnz l, %eax, .Lp1_tail_target
     call  asff_saf_test_branch
     gas_test_jnz l, %eax, .Lp1_macro_target
     call  asff_saf_cursor_branch
@@ -1585,6 +1589,15 @@ asff_safety_check_file:
     leaq  saf_macro_args+2*GAS_ARG_SLOT(%rip), %rdi
 .Lp1_mark_macro_target:
     call  asff_mark_known_label
+    jmp   .Lp1_next
+.Lp1_tail_target:
+    leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rdi
+    call  asff_mark_known_label
+    cmpw  $0x4c2e, saf_macro_args(%rip)  # .L
+    jne   .Lp1_next
+    gas_call_addr saf_macro_args, mem_strlen
+    movq  %rax, %rsi
+    gas_call_addr saf_macro_args, asff_lbl_ht_insert
     jmp   .Lp1_next
 .Lp1_case_next:
     call  asff_saf_case_next
@@ -1732,6 +1745,13 @@ asff_safety_check_file:
     gas_test_jz q, %rcx, .Lp2_next_stmt
 
 .Lp2_stmt_entry:
+    cmpl  $0x5f736167, saf_line_buf(%rip)  # gas_
+    jne   .Lp2_stmt_label
+    cmpq  $0, saf_macro_depth(%rip)
+    jne   .Lp2_stmt_label
+    call  asff_saf_tail_args
+    gas_test_jnz l, %eax, .Lp2_tail_entry
+.Lp2_stmt_label:
     # Check if statement starts with a label (first token ends with ':')
     leaq  saf_line_buf(%rip), %rdi
     xorq  %rcx, %rcx
@@ -1847,6 +1867,18 @@ asff_safety_check_file:
     jne   .Lp2_stmt_entry
     jmp   .Lp2_next_stmt
 
+.Lp2_tail_entry:
+    call  asff_cpuid_finish
+    clear_qwords saf_cpuid_reg
+    movl  $1, %eax
+    call  asff_saf_set_section
+    scan_copy_text saf_line_buf, saf_macro_args
+    scan_append_text s_tail_jump
+    movq  %rax, %rdi
+    leaq  saf_macro_args+GAS_ARG_SLOT(%rip), %rsi
+    call  mem_strcpy
+    jmp   .Lp2_stmt_label
+
 .Lp2_not_label:
     call  asff_split_insn
     # A LOCK prefix does not change the instruction's register operands.
@@ -1902,10 +1934,7 @@ asff_safety_check_file:
     leaq  s_dottext(%rip), %rsi
     call  asff_scan_starts_with
 .Lp2_set_section:
-    movq  %rax, saf_in_text(%rip)
-    clear_qwords saf_in_func
-    movq  $1, saf_last_term(%rip)
-    clear_qwords asff_saf_stack_unknown, saf_cfi_active, saf_probe_cfi, saf_bsnap_cnt
+    call  asff_saf_set_section
 421:
     # S007: check if saf_op2 quoted flags contain both 'w' and 'x'
     cmpb  $'"', saf_op2(%rip)
@@ -3660,6 +3689,35 @@ asff_saf_macro_operand:
     movb  $0, (%rdi,%rcx)
     ret
 
+asff_saf_set_section:
+    movq  %rax, saf_in_text(%rip)
+    clear_qwords saf_in_func
+    movq  $1, saf_last_term(%rip)
+    clear_qwords asff_saf_stack_unknown, saf_cfi_active, saf_probe_cfi, saf_bsnap_cnt
+    ret
+
+# Recognize a tail entry and leave its two GAS arguments in formal order.
+asff_saf_tail_args:
+    leaq  saf_line_buf(%rip), %rdi
+    scan_prefix s_gas_tail
+    jz    .Ltail_args_no
+    leaq  saf_line_buf+8(%rip), %rsi
+    gas_je_space_tab b, (%rsi), .Ltail_args_read
+.Ltail_args_no:
+    xorl  %eax, %eax
+    ret
+.Ltail_args_read:
+    subq  $8, %rsp
+    leaq  gas_tail_names(%rip), %rdi
+    movl  $2, %edx
+    call  asff_saf_read_macro_args
+    xorl  %eax, %eax
+    cmpq  $3, saf_args_pending(%rip)
+    sete  %al
+    clear_qwords saf_args_pending
+    addq  $8, %rsp
+    ret
+
 # rdi = mnemonic or cleaned source. Return 1 for text, 2 for rodata.
 # Recognize the supported GAS macros that emit section directives.
 .globl asff_comdat_kind
@@ -3681,8 +3739,16 @@ asff_comdat_kind:
     gas_push rdi
     scan_prefix s_gas_comdat
     gas_pop rdi
-    jz    .Lcomdat_rodata
+    jz    .Lcomdat_tail
     movzbl 10(%rdi), %ecx
+    movl  $1, %eax
+    jmp   .Lcomdat_boundary
+.Lcomdat_tail:
+    gas_push rdi
+    scan_prefix s_gas_tail
+    gas_pop rdi
+    jz    .Lcomdat_rodata
+    movzbl 8(%rdi), %ecx
     movl  $1, %eax
     jmp   .Lcomdat_boundary
 .Lcomdat_rodata:

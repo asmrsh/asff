@@ -423,6 +423,26 @@ asff_increment_backward:
     gas_next target=.Lread, cursor=%rdi
 EOF
 expect_clean "increment-backward-target-initializes-slot" "$TMP/increment-backward.s" --no-asm
+
+cat > "$TMP/tail-wrapper.s" <<'EOF'
+.rodata
+.globl asff_tail
+gas_tail target=.Ltail_target, symbol=asff_tail
+    nop
+.Ltail_target:
+    ret
+EOF
+expect_clean "tail-wrapper-checks-text-section" "$TMP/tail-wrapper.s" --no-asm
+sed 's/target=\.Ltail_target/target=.Lmissing/' "$TMP/tail-wrapper.s" > "$TMP/tail-wrapper-missing.s"
+expect_rule "tail-wrapper-missing-target" "S010" "$TMP/tail-wrapper-missing.s" --no-asm
+cat > "$TMP/tail-wrapper-local.s" <<'EOF'
+.text
+.globl asff_tail
+asff_tail:
+    jmp .Ltail_wrapper
+gas_tail .Ltail_wrapper, external_implementation
+EOF
+expect_clean "tail-wrapper-defines-local-target" "$TMP/tail-wrapper-local.s" --no-asm
 sed 's/target=\.Ldone/target=.Lmissing/' "$TMP/increment-pair.s" > "$TMP/increment-pair-missing.s"
 expect_rule "increment-pair-missing-target" "S010" "$TMP/increment-pair-missing.s" --no-asm
 
