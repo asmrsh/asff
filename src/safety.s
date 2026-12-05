@@ -418,6 +418,8 @@ asff_contains:
 
 # Helper: strip comments (respecting "...") & trim ws from [rdi..rsi) -> saf_line_buf
 # Returns eax = 1 if line has inline suppression (# asff: allow / # noqa), 0 otherwise
+.globl asff_clean_line
+.hidden asff_clean_line
 asff_clean_line:
     gas_push rbx, r12, r13
     movq  %rdi, %r12         # start
@@ -473,10 +475,8 @@ asff_clean_line:
     scan_test_pair asff_contains, saf_tok, s_noqa1
     jnz   18f
     scan_test_pair asff_contains, saf_tok, s_noqa2
-    jz    19f
 18:
-    movl  $1, %r8d
-19:
+    movl  %eax, %r8d
     gas_pop rcx
 
 2:

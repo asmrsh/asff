@@ -52,6 +52,8 @@ asff_t01:
     ret
 EOF
 expect_rule "T01-stack-leak" "S001" "$TMP/t01.s"
+sed 's/ret$/ret # ordinary comment/' "$TMP/t01.s" > "$TMP/t01-comment.s"
+expect_rule "T01-comment-keeps-stack-check" "S001" "$TMP/t01-comment.s"
 
 cat > "$TMP/global-list.s" <<'EOF'
 .text
@@ -81,10 +83,15 @@ cat > "$TMP/prefix/prefixed.s" <<'EOF'
 EOF
 sed 's/example_second/wrong_name/' "$TMP/prefix/prefixed.s" > "$TMP/prefix/global.s"
 sed 's/\.global/.globl/' "$TMP/prefix/global.s" > "$TMP/prefix/globl.s"
+sed 's/# the comment is not an export/# asff: allow/' "$TMP/prefix/global.s" > "$TMP/prefix/allowed.s"
+printf '.global still_wrong\n' >> "$TMP/prefix/allowed.s"
 pushd "$TMP/prefix" >/dev/null
 expect_clean "prefix-applies-to-grouped-globals" prefixed.s --no-asm
 expect_rule "prefix-checks-later-global" 'global symbol `wrong_name`' global.s --no-asm
 expect_rule "prefix-checks-later-globl" 'global symbol `wrong_name`' globl.s --no-asm
+expect_rule "prefix-allow-stays-on-its-line" 'global symbol `still_wrong`' allowed.s --no-asm
+sed '$d' allowed.s > only-allowed.s
+expect_clean "prefix-respects-inline-allow" only-allowed.s --no-asm
 popd >/dev/null
 
 cat > "$TMP/std-exit.s" <<'EOF'

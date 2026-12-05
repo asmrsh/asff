@@ -983,6 +983,12 @@ asff_check_file:
     movzbl (%rdi), %eax
     scan_space_tab_branch l, %eax, .Ln001_begin, .Lnext_line
 .Ln001_begin:
+    gas_push rdi, rcx
+    movq  %r14, %rdi
+    movq  %rbx, %rsi
+    call  asff_clean_line
+    gas_pop rcx, rdi
+    gas_test_jnz l, %eax, .Lnext_line
     movq  %rdi, %r14
 .Ln001_next_symbol:
     cmpq  %rbx, %r14
