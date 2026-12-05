@@ -69,7 +69,7 @@ s_start:    .asciz "_start"
 .irp name, ret, retq, jmp, jmpq, ud2, call, callq, syscall, pushq, push, popq, pop, gas_push, gas_pop, gas_cfi_push, gas_cfi_pop
 s_\name: .asciz "\name"
 .endr
-.irp name, gas_clear_qwords, gas_raxne, std_exit, linux_syscall, linux_sysl
+.irp name, gas_clear_qwords, gas_raxne, gas_digit, std_exit, linux_syscall, linux_sysl
 s_\name: .asciz "\name"
 .endr
 .irp name, gas_save_args, gas_pass_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_next, gas_next2, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, gas_rust_section, gas_tail, mem_streq
@@ -88,6 +88,7 @@ gas_next_names: .ascii "cursor\0\0target\0\0"
 gas_tail_names: .ascii "symbol\0\0target\0\0"
 s_tail_jump: .asciz ": jmp "
 gas_next2_names: .ascii "first\0\0\0second\0\0target\0\0"
+gas_digit_names: .ascii "target\0\0value\0\0\0"
 std_exit_names: .ascii "code\0\0\0\0"
 linux_syscall_names: .ascii "nr\0\0\0\0\0\0a1\0\0\0\0\0\0a2\0\0\0\0\0\0a3\0\0\0\0\0\0"
 .equ GAS_NO_OPERAND, GAS_ARG_COUNT
@@ -97,7 +98,9 @@ linux_syscall_names: .ascii "nr\0\0\0\0\0\0a1\0\0\0\0\0\0a2\0\0\0\0\0\0a3\0\0\0\
 .equ GAS_RSI, GAS_ARG_COUNT + 4
 .equ GAS_RDX, GAS_ARG_COUNT + 5
 .equ GAS_EAX, GAS_ARG_COUNT + 6
-gas_fixed_operands: .ascii "\0\0\0\0\0", "$60\0\0", "%rax\0", "%rdi\0", "%rsi\0", "%rdx\0", "%eax\0"
+.equ GAS_ASCII_ZERO, GAS_ARG_COUNT + 7
+.equ GAS_DIGIT_MAX, GAS_ARG_COUNT + 8
+gas_fixed_operands: .ascii "\0\0\0\0\0", "$60\0\0", "%rax\0", "%rdi\0", "%rsi\0", "%rdx\0", "%eax\0", "$48\0\0", "$9\0\0\0"
 # Each step contains an eight-byte opcode, operand slots and a final-step marker.
 .macro macro_step opcode, source, destination, last=0
 .Lmacro_step\@:
@@ -125,6 +128,10 @@ gas_next2_steps:
     macro_step incq, 0, GAS_NO_OPERAND
     macro_step incq, 1, GAS_NO_OPERAND
     macro_step jmp, 2, GAS_NO_OPERAND, 1
+gas_digit_steps:
+    macro_step subl, GAS_ASCII_ZERO, 1
+    macro_step cmpl, GAS_DIGIT_MAX, 1
+    macro_step ja, 0, GAS_NO_OPERAND, 1
 std_exit_steps:
     macro_step movq, GAS_EXIT_NR, GAS_RAX
     macro_step movq, 0, GAS_RDI
@@ -3306,7 +3313,7 @@ asff_saf_step_operand:
     addq  %rax, %rsi
     ret
 
-# Parse a cursor branch. Return its instruction steps in rdx and target in rdi.
+# Parse a cursor or digit branch. Return instruction steps in rdx and target in rdi.
 asff_saf_cursor_branch:
     leaq  saf_line_buf(%rip), %rdi
     scan_prefix s_gas_inc_jae
@@ -3328,7 +3335,7 @@ asff_saf_cursor_branch:
 .Lcursor_inc:
     leaq  saf_line_buf(%rip), %rdi
     scan_prefix s_gas_next
-    jz    .Lcursor_branch_invalid
+    jz    asff_saf_digit_branch
     leaq  saf_line_buf+8(%rip), %rsi
     leaq  gas_next_names(%rip), %rdi
     leaq  gas_next_steps(%rip), %rdx
@@ -3360,6 +3367,35 @@ asff_saf_cursor_branch:
     addq  %rcx, %rdi
     movq  (%rsp), %rdx
     addq  $24, %rsp
+    ret
+
+asff_saf_digit_branch:
+    leaq  saf_line_buf(%rip), %rdi
+    scan_prefix s_gas_digit
+    jz    .Ldigit_branch_invalid
+    leaq  saf_line_buf+9(%rip), %rsi
+    movzbl (%rsi), %eax
+    scan_space_tab_branch b, %al, .Ldigit_branch_args, .Ldigit_branch_invalid
+.Ldigit_branch_args:
+    subq  $8, %rsp
+    leaq  gas_digit_names(%rip), %rdi
+    movl  $2, %edx
+    call  asff_saf_read_macro_args
+    addq  $8, %rsp
+    movq  saf_args_pending(%rip), %rcx
+    clear_qwords saf_args_pending
+    cmpq  $3, %rcx
+    je    .Ldigit_branch_ready
+    cmpq  $1, %rcx
+    jne   .Ldigit_branch_invalid
+    movq  $0x78616525, saf_macro_args+GAS_ARG_SLOT(%rip) # %eax
+.Ldigit_branch_ready:
+    leaq  saf_macro_args(%rip), %rdi
+    leaq  gas_digit_steps(%rip), %rdx
+    movl  $1, %eax
+    ret
+.Ldigit_branch_invalid:
+    xorl  %eax, %eax
     ret
 
 # Return the operand list in rsi for either spelling of the space/tab branch.

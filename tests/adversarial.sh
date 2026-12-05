@@ -408,6 +408,24 @@ expect_rule "increment-jump-stack-leak" "S001" "$TMP/increment-leak.s" --no-asm
 sed 's/cursor=%rdi/cursor=%r12/' "$TMP/increment.s" > "$TMP/increment-clobber.s"
 expect_rule "increment-cursor-clobber" "S002" "$TMP/increment-clobber.s" --no-asm
 
+cat > "$TMP/digit.s" <<'EOF'
+.text
+.globl asff_digit
+asff_digit:
+    subq $16, %rsp
+    gas_digit .Linvalid
+    addq $16, %rsp
+    ret
+.Linvalid:
+    addq $16, %rsp
+    ret
+EOF
+expect_clean "digit-balanced-default-register" "$TMP/digit.s" --no-asm
+sed '/^\.Linvalid:$/ {n; d;}' "$TMP/digit.s" > "$TMP/digit-leak.s"
+expect_rule "digit-invalid-edge-stack-leak" "S001" "$TMP/digit-leak.s" --no-asm
+sed 's/gas_digit \.Linvalid/gas_digit value=%r12d, target=.Linvalid/' "$TMP/digit.s" > "$TMP/digit-clobber.s"
+expect_rule "digit-clobbers-explicit-register" "S002" "$TMP/digit-clobber.s" --no-asm
+
 cat > "$TMP/increment-backward.s" <<'EOF'
 .text
 .globl asff_increment_backward
