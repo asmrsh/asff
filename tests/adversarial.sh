@@ -533,6 +533,22 @@ sed -e '/^asff_index_address:$/a\    movq $39, %rax\n    syscall' -e 's/scratch=
     "$TMP/index-address.s" > "$TMP/index-address-scratch-overwrite.s"
 expect_clean "index-address-copy-writes-scratch-before-read" "$TMP/index-address-scratch-overwrite.s" --no-asm
 
+cat > "$TMP/span.s" <<'EOF'
+.text
+.globl asff_span
+asff_span:
+    movq $39, %rax
+    syscall
+    gas_span "%rsi", buffer, 4096
+    gas_span32 source=%r8, label=buffer, length=4096
+    ret
+EOF
+expect_clean "span-positional-and-keyword" "$TMP/span.s" --no-asm
+sed 's/source=%r8/source="8(%rdi,%rcx,8)"/' "$TMP/span.s" > "$TMP/span-taint.s"
+expect_rule "span-checks-source-address-before-writes" "S004" "$TMP/span-taint.s" --no-asm
+sed 's/gas_span "%rsi"/gas_span "%rcx"/' "$TMP/span.s" > "$TMP/span64-taint.s"
+expect_rule "span-checks-register-before-writes" "S004" "$TMP/span64-taint.s" --no-asm
+
 cat > "$TMP/address-call.s" <<'EOF'
 .macro gas_call_addr address, callee
     leaq \address(%rip), %rdi

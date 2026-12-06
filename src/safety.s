@@ -72,6 +72,9 @@ s_\name: .asciz "\name"
 .irp name, gas_clear_qwords, gas_raxne, gas_digit, std_exit, linux_syscall, linux_sysl
 s_\name: .asciz "\name"
 .endr
+.irp name, gas_span, gas_span32
+s_\name: .asciz "\name"
+.endr
 .irp name, gas_save_args, gas_pass_args, gas_call_addr, gas_test_cstr, gas_index_addr, gas_index_addr_copy, gas_inc_jae, gas_next, gas_next2, gas_je_any, gas_je_cases, branch_str_any, gas_space_tab_branch, scan_space_tab_branch, gas_comdat, gas_rodata_comdat, gas_rust_section, gas_tail, mem_streq
 s_\name: .asciz "\name"
 .endr
@@ -89,6 +92,7 @@ gas_tail_names: .ascii "symbol\0\0target\0\0"
 s_tail_jump: .asciz ": jmp "
 gas_next2_names: .ascii "first\0\0\0second\0\0target\0\0"
 gas_digit_names: .ascii "target\0\0value\0\0\0"
+gas_span_names: .ascii "source\0\0label\0\0\0length\0\0"
 std_exit_names: .ascii "code\0\0\0\0"
 linux_syscall_names: .ascii "nr\0\0\0\0\0\0a1\0\0\0\0\0\0a2\0\0\0\0\0\0a3\0\0\0\0\0\0"
 .equ GAS_NO_OPERAND, GAS_ARG_COUNT
@@ -100,13 +104,14 @@ linux_syscall_names: .ascii "nr\0\0\0\0\0\0a1\0\0\0\0\0\0a2\0\0\0\0\0\0a3\0\0\0\
 .equ GAS_EAX, GAS_ARG_COUNT + 6
 .equ GAS_ASCII_ZERO, GAS_ARG_COUNT + 7
 .equ GAS_DIGIT_MAX, GAS_ARG_COUNT + 8
-gas_fixed_operands: .ascii "\0\0\0\0\0", "$60\0\0", "%rax\0", "%rdi\0", "%rsi\0", "%rdx\0", "%eax\0", "$48\0\0", "$9\0\0\0"
-# Each step contains an eight-byte opcode, operand slots and a final-step marker.
-.macro macro_step opcode, source, destination, last=0
+.equ GAS_EDX, GAS_ARG_COUNT + 9
+gas_fixed_operands: .ascii "\0\0\0\0\0", "$60\0\0", "%rax\0", "%rdi\0", "%rsi\0", "%rdx\0", "%eax\0", "$48\0\0", "$9\0\0\0", "%edx\0"
+# Each step contains an opcode, operand slots, a final-step marker and an immediate-source flag.
+.macro macro_step opcode, source, destination, last=0, immediate=0
 .Lmacro_step\@:
     .ascii "\opcode"
     .org .Lmacro_step\@ + 8
-    .byte \source, \destination, \last, 0
+    .byte \source, \destination, \last, \immediate
 .endm
 gas_index_steps:
     macro_step shlq, 1, 2
@@ -117,6 +122,15 @@ gas_index_copy_steps:
     macro_step shlq, 1, 3
     macro_step leaq, 0, 4
     macro_step addq, 3, 4, 1
+.macro span_steps width, length_reg
+gas_span_\width\()_steps:
+    macro_step movq, 0, GAS_RDI
+    macro_step leaq, 1, GAS_RSI
+    macro_step mov\width, 2, \length_reg, last=1, immediate=1
+.endm
+span_steps q, GAS_RDX
+span_steps l, GAS_EDX
+.purgem span_steps
 gas_inc_jae_steps:
     macro_step incq, 0, GAS_NO_OPERAND
     macro_step cmpq, 1, 0
@@ -2396,13 +2410,35 @@ asff_safety_check_file:
 .Lp2_try_index_copy:
     leaq  saf_mnem(%rip), %rdi
     scan_test s_gas_index_addr_copy
-    jz    .Lp2_plain_insn
+    jz    .Lp2_try_span
     leaq  saf_line_buf+19(%rip), %rsi
     leaq  gas_index_copy_names(%rip), %rdi
     movl  $5, %edx
     call  asff_saf_read_macro_args
     leaq  gas_index_copy_steps(%rip), %rdx
     movl  $31, %ecx
+    jmp   .Lp2_index_start
+.Lp2_try_span:
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_gas_span
+    jnz   .Lp2_span_args
+    leaq  saf_mnem(%rip), %rdi
+    scan_test s_gas_span32
+    jz    .Lp2_plain_insn
+.Lp2_span_args:
+    leaq  saf_line_buf+8(%rip), %rsi
+    cmpb  $'3', saf_mnem+8(%rip)
+    jne   1f
+    addq  $2, %rsi
+1:
+    leaq  gas_span_names(%rip), %rdi
+    movl  $3, %edx
+    call  asff_saf_read_macro_args
+    leaq  gas_span_q_steps(%rip), %rdx
+    leaq  gas_span_l_steps(%rip), %rax
+    cmpb  $'3', saf_mnem+8(%rip)
+    cmoveq %rax, %rdx
+    movl  $7, %ecx
 .Lp2_index_start:
     movq  saf_args_pending(%rip), %rax
     clear_qwords saf_args_pending
@@ -2416,7 +2452,13 @@ asff_safety_check_file:
     movq  %rax, saf_mnem(%rip)
     movzbl 8(%rdx), %eax
     call  asff_saf_step_operand
-    gas_call_addr saf_op1, mem_strcpy
+    leaq  saf_op1(%rip), %rdi
+    cmpb  $0, 11(%rdx)
+    je    1f
+    movb  $'$', (%rdi)
+    incq  %rdi
+1:
+    call  mem_strcpy
     # The table operand becomes a RIP-relative memory expression for leaq.
     cmpl  $0x7161656c, saf_mnem(%rip)
     jne   .Lp2_macro_dst
